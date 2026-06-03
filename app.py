@@ -86,9 +86,6 @@ page = st.sidebar.radio(
     index=0
 )
 
-st.sidebar.markdown("**Modèle : DenseNet121**")
-st.sidebar.markdown("**Version : 2.0**")
-
 # ═══════════════════════════════════════════════════════════════
 # PAGE 1
 # ═══════════════════════════════════════════════════════════════
