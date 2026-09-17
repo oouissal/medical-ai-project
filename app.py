@@ -4,6 +4,7 @@ from PIL import Image
 import tensorflow as tf
 from datetime import date
 import pandas as pd
+from pathlib import Path
 
 import config
 from database import init_db, save_patient, get_all_patients, get_stats, delete_patient
@@ -17,57 +18,11 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# ── CSS ────────────────────────────────────────────────────────────────
-st.markdown("""
-<style>
-    .main {
-        background-color: #0e1117;
-    }
-
-    div[data-testid="stForm"] {
-        background: #1e2130;
-        padding: 35px !important;
-        border-radius: 16px;
-        border: 1px solid #2b3145;
-        max-width: 1100px;
-        margin: auto;
-    }
-
-    .section-title {
-        color: #90caf9;
-        font-size: 20px;
-        font-weight: 600;
-        margin-bottom: 15px;
-    }
-
-    input, textarea {
-        font-size: 16px !important;
-    }
-
-    button[kind="formSubmit"] {
-        width: 100%;
-        padding: 12px;
-        border-radius: 10px;
-        background: linear-gradient(90deg, #2e7d32, #66bb6a);
-        color: white;
-        font-weight: bold;
-    }
-
-    .result-pneumonia {
-        background: #3d1515;
-        border: 2px solid #c62828;
-        border-radius: 12px;
-        padding: 20px;
-    }
-
-    .result-normal {
-        background: #0d2b0d;
-        border: 2px solid #2e7d32;
-        border-radius: 12px;
-        padding: 20px;
-    }
-</style>
-""", unsafe_allow_html=True)
+# ── LOAD CUSTOM CSS THEME ──────────────────────────────────────────────────
+_css_path = Path(__file__).parent / "style.css"
+if _css_path.exists():
+    with open(_css_path, encoding="utf-8") as _f:
+        st.markdown(f"<style>{_f.read()}</style>", unsafe_allow_html=True)
 
 # ── INIT ───────────────────────────────────────────────────────────────
 init_db()
@@ -99,23 +54,33 @@ def load_model() -> tf.keras.Model:
 model = load_model()
 
 # ── SIDEBAR ────────────────────────────────────────────────────────────
-st.sidebar.image("https://img.icons8.com/color/96/hospital.png", width=80)
-st.sidebar.title("Diagnostic IA")
+st.sidebar.markdown("""
+<div class="sidebar-logo">
+    <span class="logo-icon">🫁</span>
+    <div class="logo-title">Diagnostic IA</div>
+    <div class="logo-subtitle">Radiographie Pulmonaire</div>
+</div>
+""", unsafe_allow_html=True)
 
 page = st.sidebar.radio(
     "Navigation",
-    ["Nouvelle Analyse", "Historique Patients", "Statistiques"],
-    index=0
+    ["🩺 Nouvelle Analyse", "📋 Historique Patients", "📊 Statistiques"],
+    index=0,
 )
 
 # ═══════════════════════════════════════════════════════════════
 # PAGE 1
 # ═══════════════════════════════════════════════════════════════
-if page == "Nouvelle Analyse":
+if page == "🩺 Nouvelle Analyse":
 
-    st.markdown("<h1 style='text-align:center;color:#90caf9;'>Diagnostic Médical par Rayons X</h1>", unsafe_allow_html=True)
+    st.markdown("<h1 style='text-align:center;'>Diagnostic Médical par Rayons X</h1>",
+                unsafe_allow_html=True)
+    st.markdown("<p style='text-align:center;color:#5c6b7a;margin-top:-10px;'>"
+                "Analyse par intelligence artificielle (DenseNet121)</p>",
+                unsafe_allow_html=True)
 
-    st.markdown('<div class="section-title">Informations du Patient</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">Informations du Patient</div>',
+                unsafe_allow_html=True)
 
     with st.form("patient_form"):
 
@@ -151,9 +116,11 @@ if page == "Nouvelle Analyse":
         else:
             image = Image.open(uploaded_file).convert("RGB")
 
-            col_img, col_res = st.columns(2)
+            col_img, col_res = st.columns([1, 2])
 
             with col_img:
+                st.markdown('<div class="section-title">Radiographie</div>',
+                            unsafe_allow_html=True)
                 st.image(image, use_container_width=True)
 
             with col_res:
@@ -178,10 +145,15 @@ if page == "Nouvelle Analyse":
                         st.error(f"Erreur lors de l'analyse : {exc}")
                         st.stop()
 
+                # ── Group result + Grad-CAM in a bordered container ──────
+                st.markdown('<div class="result-container">', unsafe_allow_html=True)
+
                 if is_pneu:
-                    st.markdown(f"<div class='result-pneumonia'>Pneumonie - {conf:.2f}%</div>", unsafe_allow_html=True)
+                    st.markdown(f"<div class='result-pneumonia'>⚠️ Pneumonie — {conf:.2f}%</div>",
+                                unsafe_allow_html=True)
                 else:
-                    st.markdown(f"<div class='result-normal'>Normal - {conf:.2f}%</div>", unsafe_allow_html=True)
+                    st.markdown(f"<div class='result-normal'>✅ Normal — {conf:.2f}%</div>",
+                                unsafe_allow_html=True)
 
                 # Explainability: heatmap of the regions that influenced the
                 # prediction. Shown only if Grad-CAM produced an overlay.
@@ -190,6 +162,8 @@ if page == "Nouvelle Analyse":
                                 unsafe_allow_html=True)
                     st.image(gradcam_overlay, use_container_width=True,
                              caption="Régions influençant la prédiction (rouge = forte contribution)")
+
+                st.markdown('</div>', unsafe_allow_html=True)  # end result-container
 
             patient_id = save_patient(
                 nom, prenom, age, sexe, telephone, medecin,
@@ -231,14 +205,14 @@ if page == "Nouvelle Analyse":
 # ═══════════════════════════════════════════════════════════════
 # PAGE 2
 # ═══════════════════════════════════════════════════════════════
-elif page == "Historique Patients":
+elif page == "📋 Historique Patients":
 
-    st.title("Historique")
+    st.markdown("<h1>📋 Historique Patients</h1>", unsafe_allow_html=True)
 
     patients = get_all_patients()
 
     if not patients:
-        st.info("Aucun patient")
+        st.info("Aucun patient enregistré pour le moment.")
     else:
 
         columns = ["ID","Nom","Prénom","Âge","Sexe","Téléphone","Médecin",
@@ -246,44 +220,95 @@ elif page == "Historique Patients":
 
         df = pd.DataFrame(patients, columns=columns)
 
-        search = st.text_input("Recherche")
+        # ── Per-column search ───────────────────────────────────
+        st.markdown('<div class="section-title">Recherche</div>', unsafe_allow_html=True)
+        search_col, search_val = st.columns([1, 3])
+        with search_col:
+            col_choice = st.selectbox("Colonne", columns[1:], index=0)
+        with search_val:
+            search_text = st.text_input("Valeur recherchée", placeholder="Saisir du texte...")
 
-        if search:
-            df = df[df.astype(str).apply(lambda x: search.lower() in x.str.lower().to_string(), axis=1)]
+        if search_text:
+            mask = df[col_choice].astype(str).str.lower().str.contains(search_text.lower(), na=False)
+            df = df[mask]
+            if df.empty:
+                st.warning("Aucun résultat pour cette recherche.")
 
+        # ── Pagination ───────────────────────────────────────────
+        PAGE_SIZE = 10
+        total_rows = len(df)
+        if total_rows > PAGE_SIZE:
+            total_pages = (total_rows + PAGE_SIZE - 1) // PAGE_SIZE
+            page_num = st.number_input("Page", 1, total_pages, 1)
+            start = (page_num - 1) * PAGE_SIZE
+            end = start + PAGE_SIZE
+            df_page = df.iloc[start:end]
+            st.caption(f"Affichage {start + 1}–{min(end, total_rows)} sur {total_rows} patients")
+        else:
+            df_page = df
+
+        # ── Styled table ─────────────────────────────────────────
         def color(val):
-            return "color:#ef5350" if config.RESULT_PNEUMONIA in str(val) else "color:#66bb6a"
+            return "color:#c62828;font-weight:bold" if config.RESULT_PNEUMONIA in str(val) else "color:#2e7d32;font-weight:bold"
 
-        styled = df.style.map(color, subset=["Résultat"])
+        if not df_page.empty:
+            styled = df_page.style.map(color, subset=["Résultat"])
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
-        st.dataframe(styled, use_container_width=True, hide_index=True)
-
-        with st.expander("Supprimer"):
-            pid = st.number_input("ID", 1)
-            if st.button("Supprimer"):
-                delete_patient(int(pid))
-                st.rerun()
+        # ── Delete section ───────────────────────────────────────
+        with st.expander("🗑️ Supprimer un patient"):
+            pid = st.number_input("ID du patient", min_value=1, step=1)
+            if st.button("Supprimer", type="secondary"):
+                try:
+                    delete_patient(int(pid))
+                    st.success(f"Patient #{int(pid)} supprimé.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Erreur lors de la suppression : {exc}")
 
 # ═══════════════════════════════════════════════════════════════
 # PAGE 3
 # ═══════════════════════════════════════════════════════════════
 else:
 
-    st.title("Statistiques")
+    st.markdown("<h1>📊 Statistiques</h1>", unsafe_allow_html=True)
 
     stats = get_stats()
     patients = get_all_patients()
 
+    # ── Custom metric cards ────────────────────────────────────
+    st.markdown('<div class="section-title">Vue d\'ensemble</div>', unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns(4)
 
-    c1.metric("Total", stats["total"])
-    c2.metric("Pneumonie", stats["pneumonie"])
-    c3.metric("Normal", stats["normal"])
+    taux = (stats["pneumonie"] / stats["total"] * 100) if stats["total"] else 0
 
-    taux = (stats["pneumonie"]/stats["total"]*100) if stats["total"] else 0
-    c4.metric("Taux", f"{taux:.1f}%")
+    c1.markdown(f'''<div class="metric-card metric-blue">
+        <div class="metric-label">Total</div>
+        <div class="metric-value">{stats["total"]}</div>
+    </div>''', unsafe_allow_html=True)
 
+    c2.markdown(f'''<div class="metric-card metric-red">
+        <div class="metric-label">Pneumonie</div>
+        <div class="metric-value">{stats["pneumonie"]}</div>
+    </div>''', unsafe_allow_html=True)
+
+    c3.markdown(f'''<div class="metric-card metric-green">
+        <div class="metric-label">Normal</div>
+        <div class="metric-value">{stats["normal"]}</div>
+    </div>''', unsafe_allow_html=True)
+
+    c4.markdown(f'''<div class="metric-card metric-purple">
+        <div class="metric-label">Taux Pneumonie</div>
+        <div class="metric-value">{taux:.1f}%</div>
+    </div>''', unsafe_allow_html=True)
+
+    # ── Chart (uses column name, not positional index) ─────────
     if patients:
-        df = pd.DataFrame(patients)
-
-        st.bar_chart(df[8].value_counts())
+        st.markdown('<div class="section-title">Répartition des résultats</div>',
+                    unsafe_allow_html=True)
+        df = pd.DataFrame(patients, columns=["ID", "Nom", "Prénom", "Âge", "Sexe",
+                                             "Téléphone", "Médecin", "Date examen",
+                                             "Résultat", "Confiance", "Notes", "Créé"])
+        st.bar_chart(df["Résultat"].value_counts())
+    else:
+        st.info("Aucune donnée disponible pour le graphique.")
