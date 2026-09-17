@@ -75,6 +75,13 @@ DENSE_UNITS: int = 128
 # from MODEL_PATH so the original model is never overwritten.
 NEW_MODEL_PATH: Path = BASE_DIR / "model" / "chest_xray_model_v2.keras"
 
+# ── Outputs (evaluation reports, plots) ─────────────────────────────────────
+# Gitignored. Created on demand by config.ensure_dirs().
+OUTPUTS_DIR: Path = BASE_DIR / "outputs"
+METRICS_PATH: Path = OUTPUTS_DIR / "metrics.md"
+CONFUSION_MATRIX_PATH: Path = OUTPUTS_DIR / "confusion_matrix.png"
+
+
 
 def ensure_dirs() -> None:
     """Create the ``model`` and ``outputs`` directories if they are missing.

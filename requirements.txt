@@ -18,3 +18,8 @@ pandas==3.0.3
 
 # PDF report generation
 reportlab==4.5.1
+
+# Evaluation metrics + confusion-matrix plot (evaluate.py)
+scikit-learn==1.9.1
+matplotlib==3.10.9
+
