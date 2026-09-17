@@ -51,6 +51,16 @@ RESCALE: float = 1.0 / 255.0
 # application logic.
 THRESHOLD: float = 0.5
 
+# ── Result labels (single source of truth) ──────────────────────────────────
+# These exact strings are what gets saved into the ``resultat`` column and what
+# every other module (database stats, PDF report, UI) must compare against.
+# Centralizing them here prevents the drift that previously caused the stats
+# bug: app.py saved "Pneumonie" while database.py queried "Pneumonie détectée",
+# so the pneumonia counter was always 0.
+RESULT_PNEUMONIA: str = "Pneumonie"
+RESULT_NORMAL: str = "Normal"
+
+
 # ── Training parameters ─────────────────────────────────────────────────────
 # Maximum number of training epochs (EarlyStopping may stop sooner).
 EPOCHS: int = 15

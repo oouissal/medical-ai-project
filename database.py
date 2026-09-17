@@ -66,14 +66,24 @@ def get_patient_by_id(patient_id):
     return row
 
 def get_stats():
-    """Retourne les statistiques globales."""
+    """Retourne les statistiques globales.
+
+    Counts use :data:`config.RESULT_PNEUMONIA` / :data:`config.RESULT_NORMAL`
+    so they can never drift from the label actually saved by the app.
+    """
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("SELECT COUNT(*) FROM patients")
     total = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM patients WHERE resultat = 'Pneumonie détectée'")
+    cursor.execute(
+        "SELECT COUNT(*) FROM patients WHERE resultat = ?",
+        (config.RESULT_PNEUMONIA,),
+    )
     pneumonie = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM patients WHERE resultat = 'Normal'")
+    cursor.execute(
+        "SELECT COUNT(*) FROM patients WHERE resultat = ?",
+        (config.RESULT_NORMAL,),
+    )
     normal = cursor.fetchone()[0]
     conn.close()
     return {"total": total, "pneumonie": pneumonie, "normal": normal}

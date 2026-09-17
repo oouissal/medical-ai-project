@@ -10,6 +10,8 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from datetime import datetime
 import io
 
+import config
+
 # Palette couleurs
 BLEU_FONCE  = colors.HexColor("#1a237e")
 BLEU_MOYEN  = colors.HexColor("#1565C0")
@@ -27,7 +29,7 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     Génère un rapport PDF médical complet.
 
     patient_info: dict avec clés → nom, prenom, age, sexe, telephone, medecin, date_examen, notes
-    resultat: "Pneumonie détectée" ou "Normal"
+    resultat: config.RESULT_PNEUMONIA ("Pneumonie") ou config.RESULT_NORMAL ("Normal")
     confiance: float 0-100
     image_pil: objet PIL.Image optionnel
     """
@@ -118,7 +120,7 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     # ── Résultat ─────────────────────────────────────────────────────────────
     story.append(Paragraph("🔬 Résultat de l'Analyse", section_style))
 
-    is_pneumonia = "pneumonie" in resultat.lower()
+    is_pneumonia = resultat.strip().lower() == config.RESULT_PNEUMONIA.lower()
     res_bg    = ROUGE_CLAIR if is_pneumonia else VERT_CLAIR
     res_color = ROUGE       if is_pneumonia else VERT
     icone     = "⚠️ PNEUMONIE DÉTECTÉE" if is_pneumonia else "✅ NORMAL — Aucune pneumonie détectée"

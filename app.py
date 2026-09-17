@@ -168,7 +168,7 @@ if page == "Nouvelle Analyse":
                         is_pneu = pred > config.THRESHOLD
                         conf = pred * 100 if is_pneu else (1 - pred) * 100
 
-                        result = "Pneumonie" if is_pneu else "Normal"
+                        result = config.RESULT_PNEUMONIA if is_pneu else config.RESULT_NORMAL
                     except Exception as exc:
                         st.error(f"Erreur lors de l'analyse : {exc}")
                         st.stop()
@@ -209,7 +209,7 @@ elif page == "Historique Patients":
             df = df[df.astype(str).apply(lambda x: search.lower() in x.str.lower().to_string(), axis=1)]
 
         def color(val):
-            return "color:#ef5350" if "Pneumonie" in str(val) else "color:#66bb6a"
+            return "color:#ef5350" if config.RESULT_PNEUMONIA in str(val) else "color:#66bb6a"
 
         styled = df.style.map(color, subset=["Résultat"])
 
