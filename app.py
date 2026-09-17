@@ -198,6 +198,36 @@ if page == "Nouvelle Analyse":
 
             st.success(f"Patient enregistré #{patient_id}")
 
+            # ── PDF report download ───────────────────────────────────────
+            # Builds the medical report via the existing generate_pdf_report()
+            # and offers it for download. The report includes the patient
+            # info, the AI result + confidence, and the uploaded X-ray.
+            patient_info = {
+                "nom": nom,
+                "prenom": prenom,
+                "age": age,
+                "sexe": sexe,
+                "telephone": telephone,
+                "medecin": medecin,
+                "date_examen": date_examen.strftime("%d/%m/%Y"),
+                "notes": notes,
+            }
+            try:
+                pdf_bytes = generate_pdf_report(
+                    patient_info=patient_info,
+                    resultat=result,
+                    confiance=float(conf),
+                    image_pil=image,
+                )
+                st.download_button(
+                    label="📄 Télécharger le rapport PDF",
+                    data=pdf_bytes,
+                    file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
+                    mime="application/pdf",
+                )
+            except Exception as exc:
+                st.warning(f"Impossible de générer le rapport PDF : {exc}")
+
 # ═══════════════════════════════════════════════════════════════
 # PAGE 2
 # ═══════════════════════════════════════════════════════════════
