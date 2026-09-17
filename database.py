@@ -2,7 +2,10 @@ import sqlite3
 import os
 from datetime import datetime
 
-DB_PATH = "patients.db"
+import config
+
+# Use the centralized, absolute path so the DB is found regardless of CWD.
+DB_PATH = str(config.DB_PATH)
 
 def init_db():
     """Initialise la base de données et crée les tables si elles n'existent pas."""

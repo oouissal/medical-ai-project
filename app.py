@@ -5,6 +5,7 @@ import tensorflow as tf
 from datetime import date
 import pandas as pd
 
+import config
 from database import init_db, save_patient, get_all_patients, get_stats, delete_patient
 from pdf_generator import generate_pdf_report
 
@@ -71,8 +72,28 @@ st.markdown("""
 init_db()
 
 @st.cache_resource
-def load_model():
-    return tf.keras.models.load_model("model/chest_xray_model.keras")
+def load_model() -> tf.keras.Model:
+    """Load and cache the trained Keras model from ``config.MODEL_PATH``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the model file does not exist on disk.
+    Exception
+        If TensorFlow cannot deserialize the model (e.g. corrupted file or
+        version mismatch).
+    """
+    if not config.MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Modèle introuvable : {config.MODEL_PATH}\n"
+            f"Téléchargez ou entraînez le modèle avant de lancer l'application."
+        )
+    try:
+        return tf.keras.models.load_model(str(config.MODEL_PATH))
+    except Exception as exc:  # pragma: no cover - surfaced to the UI
+        raise RuntimeError(
+            f"Impossible de charger le modèle depuis {config.MODEL_PATH} : {exc}"
+        ) from exc
 
 model = load_model()
 
@@ -137,16 +158,20 @@ if page == "Nouvelle Analyse":
             with col_res:
 
                 with st.spinner("Analyse..."):
-                    img = image.resize((224, 224))
-                    img = np.array(img) / 255.0
-                    img = np.expand_dims(img, axis=0)
+                    try:
+                        img = image.resize((config.IMG_SIZE, config.IMG_SIZE))
+                        img = np.array(img) / 255.0
+                        img = np.expand_dims(img, axis=0)
 
-                    pred = model.predict(img, verbose=0)[0][0]
+                        pred = model.predict(img, verbose=0)[0][0]
 
-                    is_pneu = pred > 0.5
-                    conf = pred * 100 if is_pneu else (1 - pred) * 100
+                        is_pneu = pred > config.THRESHOLD
+                        conf = pred * 100 if is_pneu else (1 - pred) * 100
 
-                    result = "Pneumonie" if is_pneu else "Normal"
+                        result = "Pneumonie" if is_pneu else "Normal"
+                    except Exception as exc:
+                        st.error(f"Erreur lors de l'analyse : {exc}")
+                        st.stop()
 
                 if is_pneu:
                     st.markdown(f"<div class='result-pneumonia'>Pneumonie - {conf:.2f}%</div>", unsafe_allow_html=True)
@@ -218,4 +243,4 @@ else:
     if patients:
         df = pd.DataFrame(patients)
 
-        st.bar_chart(df[8].value_counts())D
+        st.bar_chart(df[8].value_counts())
