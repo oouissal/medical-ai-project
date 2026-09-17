@@ -8,6 +8,7 @@ import pandas as pd
 import config
 from database import init_db, save_patient, get_all_patients, get_stats, delete_patient
 from pdf_generator import generate_pdf_report
+from gradcam import generate_gradcam
 
 # ── CONFIG ─────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -169,6 +170,10 @@ if page == "Nouvelle Analyse":
                         conf = pred * 100 if is_pneu else (1 - pred) * 100
 
                         result = config.RESULT_PNEUMONIA if is_pneu else config.RESULT_NORMAL
+
+                        # Grad-CAM explainability overlay (degrades gracefully
+                        # to None on any error, so the app never breaks).
+                        gradcam_overlay = generate_gradcam(model, image)
                     except Exception as exc:
                         st.error(f"Erreur lors de l'analyse : {exc}")
                         st.stop()
@@ -177,6 +182,14 @@ if page == "Nouvelle Analyse":
                     st.markdown(f"<div class='result-pneumonia'>Pneumonie - {conf:.2f}%</div>", unsafe_allow_html=True)
                 else:
                     st.markdown(f"<div class='result-normal'>Normal - {conf:.2f}%</div>", unsafe_allow_html=True)
+
+                # Explainability: heatmap of the regions that influenced the
+                # prediction. Shown only if Grad-CAM produced an overlay.
+                if gradcam_overlay is not None:
+                    st.markdown("<div class='section-title'>Carte de chaleur (Grad-CAM)</div>",
+                                unsafe_allow_html=True)
+                    st.image(gradcam_overlay, use_container_width=True,
+                             caption="Régions influençant la prédiction (rouge = forte contribution)")
 
             patient_id = save_patient(
                 nom, prenom, age, sexe, telephone, medecin,
