@@ -20,10 +20,46 @@ st.set_page_config(
 )
 
 # ── LOAD CUSTOM CSS THEME ──────────────────────────────────────────────────
+def _load_css(path: Path) -> str:
+    """Return the project stylesheet, sanitized for injection via Markdown.
+
+    ``st.markdown`` parses its input as Markdown, and in Markdown a raw HTML
+    block opened by ``<style>`` is *terminated by the first blank line*:
+    everything after it is re-parsed as regular Markdown, so the indented CSS
+    declarations were turned into indented code blocks and displayed as
+    literal text on the page. Blank lines and leading indentation are
+    therefore removed, which keeps the whole stylesheet inside a single
+    uninterrupted HTML block while leaving the CSS itself unchanged.
+
+    Parameters
+    ----------
+    path:
+        Location of the ``.css`` file to load.
+
+    Returns
+    -------
+    str
+        The stylesheet with blank lines/indentation stripped, or an empty
+        string if the file is missing or unreadable (the app then simply
+        falls back to Streamlit's default styling).
+    """
+    try:
+        # utf-8-sig transparently drops a UTF-8 BOM if the file has one,
+        # otherwise it would be rendered as a stray character before <style>.
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        print(f"[app] Impossible de lire le thème CSS '{path}' : {exc}")
+        return ""
+
+    cleaned = [line.strip() for line in raw.splitlines() if line.strip()]
+    # Defensive: a CSS file must never be able to close the <style> tag early.
+    return "\n".join(cleaned).replace("</style>", "")
+
+
 _css_path = Path(__file__).parent / "style.css"
-if _css_path.exists():
-    with open(_css_path, encoding="utf-8") as _f:
-        st.markdown(f"<style>{_f.read()}</style>", unsafe_allow_html=True)
+_css = _load_css(_css_path)
+if _css:
+    st.markdown(f"<style>{_css}</style>", unsafe_allow_html=True)
 
 # ── INIT ───────────────────────────────────────────────────────────────
 # init_db() vérifie la connexion au backend Supabase. Si la configuration

@@ -12,6 +12,7 @@ Application web d'aide au diagnostic médical qui détecte la **pneumonie** sur 
 - [Architecture](#-architecture)
 - [Dataset](#-dataset)
 - [Installation](#-installation)
+- [Base de données (Supabase)](#-base-de-données-supabase)
 - [Utilisation](#-utilisation)
 - [Carte du modèle (Model Card)](#-carte-du-modèle-model-card)
 - [Avertissement médical](#-avertissement-médical)
@@ -33,7 +34,7 @@ La pneumonie est une cause majeure de mortalité, en particulier chez les enfant
 1. Lancer l'application Streamlit (`streamlit run app.py`).
 2. Onglet **« Nouvelle Analyse »** : remplir les informations du patient (nom, prénom, âge, sexe, téléphone, médecin, date, notes) et téléverser une radiographie (JPG/PNG).
 3. Cliquer **« Lancer l'analyse »** : le modèle prédit **Pneumonie / Normal** avec un pourcentage de confiance, et affiche une **carte de chaleur Grad-CAM** superposée à la radiographie.
-4. Le patient est enregistré dans la base de données locale.
+4. Le patient est enregistré dans la base **Supabase (PostgreSQL)**.
 5. Un bouton **« Télécharger le rapport PDF »** génère un rapport médical complet (infos patient, résultat, confiance, image, recommandations, avertissement).
 6. Onglet **« Historique Patients »** : consulter, rechercher et supprimer les patients enregistrés.
 7. Onglet **« Statistiques »** : voir les totaux (Total, Pneumonie, Normal, Taux) et un graphique de répartition.
@@ -46,23 +47,27 @@ La pneumonie est une cause majeure de mortalité, en particulier chez les enfant
 
 ```
 medical-ai-project/
-├── app.py              # Application Streamlit (point d'entrée de l'UI)
-├── config.py           # Configuration centralisée (chemins, hyperparamètres)
-├── database.py         # Couche d'accès aux données SQLite
-├── pdf_generator.py    # Génération du rapport PDF (ReportLab)
-├── preprocess.py       # Générateurs de données (ImageDataGenerator)
-├── train.py            # Pipeline d'entraînement (DenseNet121 + transfer learning)
-├── evaluate.py         # Pipeline d'évaluation (métriques + matrice de confusion)
-├── gradcam.py          # Explicabilité Grad-CAM (carte de chaleur)
-├── clean_dataset.py    # Utilitaire de nettoyage du dataset
-├── test_model.py       # Test de chargement du modèle
-├── requirements.txt    # Dépendances Python (versions pinées)
+├── app.py                    # Application Streamlit (point d'entrée de l'UI)
+├── config.py                 # Configuration centralisée (chemins, hyperparamètres)
+├── database.py               # Couche d'accès aux données Supabase (PostgreSQL)
+├── migrate_to_supabase.py    # Migration ponctuelle SQLite -> Supabase (manuelle)
+├── pdf_generator.py          # Génération du rapport PDF (ReportLab)
+├── preprocess.py             # Générateurs de données (ImageDataGenerator)
+├── train.py                  # Pipeline d'entraînement (DenseNet121 + transfer learning)
+├── evaluate.py               # Pipeline d'évaluation (métriques + matrice de confusion)
+├── gradcam.py                # Explicabilité Grad-CAM (carte de chaleur)
+├── clean_dataset.py          # Utilitaire de nettoyage du dataset
+├── test_model.py             # Test de chargement du modèle
+├── style.css                 # Thème CSS de l'interface Streamlit
+├── requirements.txt          # Dépendances Python (versions pinées)
+├── .env.example              # Modèle de configuration Supabase (à copier vers .env)
 ├── .gitignore
-├── model/              # Modèles entraînés (gitignored)
+├── patients.db               # Ancienne base SQLite locale (gitignored — sauvegarde)
+├── model/                    # Modèles entraînés (gitignored)
 │   └── chest_xray_model.keras
-├── dataset/            # Dataset (gitignored — à télécharger via README)
+├── dataset/                  # Dataset (gitignored — à télécharger via README)
 │   └── chest_xray/{train,val,test}/{NORMAL,PNEUMONIA}
-└── outputs/            # Résultats d'évaluation (gitignored — générés)
+└── outputs/                  # Résultats d'évaluation (gitignored — générés)
     ├── metrics.md
     └── confusion_matrix.png
 ```
@@ -72,8 +77,10 @@ medical-ai-project/
 | Fichier | Rôle |
 |---|---|
 | `app.py` | **Point d'entrée** de l'application web Streamlit. Gère l'UI (3 pages), charge le modèle, exécute l'inférence, appelle Grad-CAM, enregistre en base, et propose le téléchargement PDF. |
-| `config.py` | Source unique de vérité pour les chemins (`MODEL_PATH`, `DB_PATH`, dossiers dataset) et hyperparamètres (`IMG_SIZE=224`, `THRESHOLD=0.5`, `EPOCHS`, etc.). Évite les chemins codés en dur. |
-| `database.py` | Couche SQLite : `init_db`, `save_patient`, `get_all_patients`, `get_patient_by_id`, `get_stats`, `delete_patient`. Requêtes paramétrées (anti-injection). |
+| `config.py` | Source unique de vérité pour les chemins (`MODEL_PATH`, dossiers dataset), les identifiants Supabase lus depuis l'environnement (`SUPABASE_URL`, `SUPABASE_KEY`) et les hyperparamètres (`IMG_SIZE=224`, `THRESHOLD=0.5`, `EPOCHS`, etc.). Évite les chemins codés en dur. |
+| `database.py` | Couche d'accès aux données **Supabase (PostgreSQL)** : `init_db`, `save_patient`, `get_all_patients`, `get_patient_by_id`, `get_stats`, `delete_patient`. Signatures identiques à l'ancienne version SQLite ; erreurs réseau/API remontées via `DatabaseError`. |
+| `migrate_to_supabase.py` | **Script manuel optionnel** : recopie les patients de l'ancienne base SQLite locale (`patients.db`) vers Supabase. Aperçu hors-ligne par défaut, écriture réelle uniquement avec `--apply`. Idempotent (les `id` existants sont ignorés). |
+| `style.css` | Thème CSS de l'interface (palette médicale, cartes arrondies, bannières de résultat), chargé au démarrage par `app.py`. |
 | `pdf_generator.py` | Génère un rapport PDF médical (en-tête, infos patient, résultat, barre de confiance, image, notes, recommandations, avertissement). |
 | `preprocess.py` | Construit les `ImageDataGenerator` (train avec augmentation, test/val avec rescale uniquement) depuis `config`. |
 | `train.py` | Construit DenseNet121 (gelé) + tête de classification, compile (binary_crossentropy / Adam), gère le déséquilibre via `class_weight`, entraîne avec EarlyStopping + ModelCheckpoint. Sauvegarde vers `model/chest_xray_model_v2.keras`. |
@@ -96,7 +103,7 @@ Utilisateur (upload radiographie)
         │
         ├──> gradcam.generate_gradcam(model, image) ──> carte de chaleur overlay
         │
-        ├──> database.save_patient(...)  ──> patients.db (SQLite)
+        ├──> database.save_patient(...)  ──> Supabase (PostgreSQL, table « patients »)
         │
         └──> pdf_generator.generate_pdf_report(...) ──> st.download_button (PDF)
 ```
@@ -159,9 +166,87 @@ source .venv/bin/activate
 # 3. Installer les dépendances
 pip install -r requirements.txt
 
-# 4. Télécharger le dataset (voir section Dataset) et le modèle
+# 4. Configurer la base de données Supabase (voir section « Base de données »)
+#    -> créez le projet + la table, puis : Copy-Item .env.example .env
+#    -> renseignez SUPABASE_URL et SUPABASE_KEY dans .env (jamais commité)
+
+# 5. Télécharger le dataset (voir section Dataset) et le modèle
 #    -> placez-les sous dataset/chest_xray/ et model/
 ```
+
+---
+
+## 🗄️ Base de données (Supabase)
+
+Les patients sont stockés dans une base **Supabase (PostgreSQL)**. L'ancienne base locale SQLite (`patients.db`) **n'est plus utilisée par l'application** : elle ne sert que de source au script de migration optionnel.
+
+### 1. Créer le projet et la table
+
+1. Créez un projet sur [supabase.com](https://supabase.com) (région conseillée : `eu-west-3` / Paris).
+2. Ouvrez **SQL Editor → New query**, collez le script ci-dessous et exécutez-le.
+
+```sql
+-- Table principale (schéma identique à l'ancienne base SQLite)
+create table if not exists public.patients (
+    id          bigint generated by default as identity primary key,
+    nom         text             not null,
+    prenom      text             not null,
+    age         integer          not null check (age >= 0 and age <= 150),
+    sexe        text             not null,
+    telephone   text,
+    medecin     text,
+    date_examen text             not null,   -- "jj/mm/aaaa" (compatible app actuelle)
+    resultat    text             not null check (resultat in ('Pneumonie', 'Normal')),
+    confiance   double precision not null check (confiance >= 0 and confiance <= 100),
+    notes       text,
+    created_at  timestamptz      not null default now()
+);
+
+create index if not exists patients_created_at_idx on public.patients (created_at desc);
+create index if not exists patients_resultat_idx   on public.patients (resultat);
+
+-- Sécurité : RLS activée (l'application utilise la clé service_role côté serveur)
+alter table public.patients enable row level security;
+
+-- Privilèges pour le rôle utilisé par l'application (à exécuter une seule fois)
+grant select, insert, update, delete on table public.patients to service_role;
+grant usage, select on sequence public.patients_id_seq to service_role;
+```
+
+> 🔒 **Row Level Security (RLS)** : la table est créée **RLS activée et sans aucune policy**, ce qui la verrouille totalement pour les clés `anon` / `authenticated`. L'application se connecte côté serveur avec la clé **`service_role`** (qui contourne RLS). Ne créez **jamais** de policy `using (true)` : cela exposerait toutes les données de santé à quiconque possède la clé publique.
+
+> 🔎 La contrainte `check` sur `resultat` doit rester alignée sur `config.RESULT_PNEUMONIA` / `config.RESULT_NORMAL`.
+
+### 2. Renseigner les identifiants
+
+```bash
+# Windows
+Copy-Item .env.example .env
+# Linux/macOS
+cp .env.example .env
+```
+
+Puis éditez `.env` :
+
+```ini
+SUPABASE_URL=https://<votre-ref-projet>.supabase.co
+SUPABASE_KEY=<clé service_role>
+```
+
+- **Project URL** et **service_role key** : Supabase → **Project Settings → API**.
+- `.env` est **gitignoré** : il ne doit **jamais** être commité. Le fichier `.env.example` (commité) contient le modèle à partager, avec des valeurs d'exemple.
+
+### 3. (Optionnel) Migrer les données de l'ancienne base SQLite
+
+```bash
+# Aperçu hors-ligne : n'écrit rien et n'accède pas au réseau
+python migrate_to_supabase.py --mask
+
+# Migration réelle (demande une confirmation interactive)
+python migrate_to_supabase.py --apply
+```
+
+Le script conserve les `id` et `created_at` d'origine et **ignore les patients déjà présents** (relance sans doublon). Après migration, exécutez le `select setval(...)` qu'il affiche dans le SQL Editor, afin que la séquence d'auto-incrémentation reparte après le dernier `id`. Conservez `patients.db` comme sauvegarde locale (gitignoré).
 
 ---
 
@@ -272,4 +357,4 @@ Ce logiciel est un **outil d'aide au diagnostic** basé sur l'intelligence artif
 - **Encadrant :** Prof. Said Charfi
 - **Dataset :** [Chest X-Ray Images (Pneumonia)](https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia) — Paul Mooney, Kaggle (Guangzhou Women & Children's Medical Center).
 - **Modèle :** DenseNet121 (transfer learning, ImageNet).
-- **Technologies :** TensorFlow / Keras, Streamlit, SQLite, ReportLab, scikit-learn, matplotlib.
+- **Technologies :** TensorFlow / Keras, Streamlit, Supabase (PostgreSQL), ReportLab, scikit-learn, matplotlib.
