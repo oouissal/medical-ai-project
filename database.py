@@ -1,97 +1,293 @@
-import sqlite3
-import os
-from datetime import datetime
+"""Couche d'accès aux données — backend Supabase (PostgreSQL).
+
+Ce module remplace l'ancien stockage SQLite local (``patients.db``).
+Les signatures publiques sont **identiques** à la version SQLite, donc
+``app.py`` n'a pas eu besoin de changer :
+
+- :func:`init_db`           — vérifie la connexion au backend ;
+- :func:`save_patient`      — insère un patient et renvoie son ``id`` (int) ;
+- :func:`get_all_patients`  — renvoie des tuples de 12 colonnes (id → created_at) ;
+- :func:`get_patient_by_id` — renvoie un tuple de 12 colonnes, ou ``None`` ;
+- :func:`get_stats`         — renvoie ``{"total", "pneumonie", "normal"}`` ;
+- :func:`delete_patient`    — supprime un patient, renvoie ``True`` si supprimé.
+
+Sécurité
+--------
+Les identifiants Supabase sont lus exclusivement depuis les variables
+d'environnement (``.env`` local, jamais commité — voir ``.env.example``) :
+aucune clé n'est codée en dur. La table ``patients`` a la Row Level Security
+activée et cette couche se connecte avec la clé *service_role* (utilisation
+côté serveur uniquement, jamais exposée à un navigateur).
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Any
 
 import config
 
-# Use the centralized, absolute path so the DB is found regardless of CWD.
-DB_PATH = str(config.DB_PATH)
+try:
+    from postgrest.types import CountMethod
+    from supabase import Client, ClientOptions, create_client
+except ImportError as exc:  # pragma: no cover - dépendance manquante
+    raise ImportError(
+        "Le paquet 'supabase' est requis pour la base de données "
+        "(installez-le avec : pip install -r requirements.txt)."
+    ) from exc
 
-def init_db():
-    """Initialise la base de données et crée les tables si elles n'existent pas."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS patients (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nom TEXT NOT NULL,
-            prenom TEXT NOT NULL,
-            age INTEGER NOT NULL,
-            sexe TEXT NOT NULL,
-            telephone TEXT,
-            medecin TEXT,
-            date_examen TEXT NOT NULL,
-            resultat TEXT NOT NULL,
-            confiance REAL NOT NULL,
-            notes TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.commit()
-    conn.close()
 
-def save_patient(nom, prenom, age, sexe, telephone, medecin, date_examen, resultat, confiance, notes=""):
-    """Enregistre un nouveau patient dans la base de données."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO patients (nom, prenom, age, sexe, telephone, medecin, date_examen, resultat, confiance, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (nom, prenom, age, sexe, telephone, medecin, date_examen, resultat, confiance, notes))
-    patient_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return patient_id
+# Ordre des colonnes renvoyées par les lectures. ``app.py`` construit ses
+# DataFrames avec ``columns=[...]`` dans cet ordre exact : ne le changez pas
+# sans mettre à jour l'application en même temps.
+PATIENT_COLUMNS: tuple[str, ...] = (
+    "id", "nom", "prenom", "age", "sexe", "telephone",
+    "medecin", "date_examen", "resultat", "confiance", "notes", "created_at",
+)
 
-def get_all_patients():
-    """Retourne tous les patients triés par date décroissante."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT id, nom, prenom, age, sexe, telephone, medecin, date_examen, resultat, confiance, notes, created_at
-        FROM patients
-        ORDER BY created_at DESC
-    """)
-    rows = cursor.fetchall()
-    conn.close()
-    return rows
+# Délai (en secondes) au-delà duquel un appel Supabase est abandonné.
+REQUEST_TIMEOUT: float = 15.0
 
-def get_patient_by_id(patient_id):
-    """Retourne un patient par son ID."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM patients WHERE id = ?", (patient_id,))
-    row = cursor.fetchone()
-    conn.close()
-    return row
 
-def get_stats():
-    """Retourne les statistiques globales.
+class DatabaseError(RuntimeError):
+    """Erreur de configuration ou de communication avec le backend Supabase."""
 
-    Counts use :data:`config.RESULT_PNEUMONIA` / :data:`config.RESULT_NORMAL`
-    so they can never drift from the label actually saved by the app.
+
+_client: Client | None = None
+
+
+def _get_client() -> Client:
+    """Crée (une seule fois) et renvoie le client Supabase partagé.
+
+    Raises
+    ------
+    DatabaseError
+        Si ``SUPABASE_URL`` / ``SUPABASE_KEY`` sont absents (ou restés aux
+        valeurs d'exemple de ``.env.example``), ou si le client ne peut pas
+        être créé.
     """
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM patients")
-    total = cursor.fetchone()[0]
-    cursor.execute(
-        "SELECT COUNT(*) FROM patients WHERE resultat = ?",
-        (config.RESULT_PNEUMONIA,),
+    global _client
+    if _client is not None:
+        return _client
+
+    if not config.supabase_configured():
+        raise DatabaseError(
+            "Supabase n'est pas configuré : copiez « .env.example » vers "
+            "« .env » puis renseignez SUPABASE_URL et SUPABASE_KEY "
+            "(Supabase → Project Settings → API)."
+        )
+
+    try:
+        _client = create_client(
+            config.SUPABASE_URL,
+            config.SUPABASE_KEY,
+            options=ClientOptions(postgrest_client_timeout=REQUEST_TIMEOUT),
+        )
+    except Exception as exc:  # pragma: no cover - dépend de l'environnement
+        raise DatabaseError(f"Impossible de créer le client Supabase : {exc}") from exc
+
+    return _client
+
+
+def _execute(request: Any, action: str) -> Any:
+    """Exécute une requête PostgREST et normalise les erreurs.
+
+    Parameters
+    ----------
+    request:
+        Générateur de requête ``supabase`` (résultat de ``table()...``).
+    action:
+        Description en français de l'opération, reprise dans le message
+        d'erreur (ex. « l'enregistrement du patient »).
+
+    Raises
+    ------
+    DatabaseError
+        Pour toute erreur réseau, d'authentification ou renvoyée par l'API
+        PostgREST (contrainte SQL, table absente, etc.).
+    """
+    try:
+        return request.execute()
+    except Exception as exc:
+        raise DatabaseError(
+            f"Échec de {action} : {type(exc).__name__}: {exc}. "
+            "Vérifiez votre connexion Internet, votre projet Supabase et "
+            "les identifiants de « .env »."
+        ) from exc
+
+
+def _row_to_tuple(row: dict[str, Any]) -> tuple[Any, ...]:
+    """Convertit une ligne Supabase (dict JSON) en tuple de 12 colonnes.
+
+    ``created_at`` est ramené au format « AAAA-MM-JJ HH:MM:SS » pour
+    conserver exactement l'affichage de l'ancienne version SQLite.
+    """
+    values: list[Any] = []
+    for column in PATIENT_COLUMNS:
+        value = row.get(column)
+        if column == "created_at" and value is not None:
+            value = str(value)[:19].replace("T", " ")
+        values.append(value)
+    return tuple(values)
+
+
+def init_db() -> None:
+    """Vérifie que le backend Supabase est joignable et que la table répond.
+
+    La table ``patients`` est créée une seule fois depuis le SQL Editor de
+    Supabase (voir le README, section « Configuration de Supabase »). Cette
+    fonction ne crée donc plus rien : elle valide la configuration afin de
+    détecter immédiatement un ``.env`` manquant ou erroné.
+
+    Raises
+    ------
+    DatabaseError
+        Si la configuration est absente ou si l'appel réseau échoue.
+    """
+    _execute(
+        _get_client().table(config.SUPABASE_TABLE).select("id").limit(1),
+        "la vérification de la connexion Supabase",
     )
-    pneumonie = cursor.fetchone()[0]
-    cursor.execute(
-        "SELECT COUNT(*) FROM patients WHERE resultat = ?",
-        (config.RESULT_NORMAL,),
+
+
+def save_patient(
+    nom: str,
+    prenom: str,
+    age: int,
+    sexe: str,
+    telephone: str,
+    medecin: str,
+    date_examen: str,
+    resultat: str,
+    confiance: float,
+    notes: str = "",
+) -> int:
+    """Insère un nouveau patient et renvoie l'``id`` généré par PostgreSQL.
+
+    ``resultat`` doit être ``config.RESULT_PNEUMONIA`` ou
+    ``config.RESULT_NORMAL`` (contrainte CHECK côté base de données).
+    """
+    payload: dict[str, Any] = {
+        "nom": nom,
+        "prenom": prenom,
+        "age": int(age),
+        "sexe": sexe,
+        "telephone": telephone,
+        "medecin": medecin,
+        "date_examen": date_examen,
+        "resultat": resultat,
+        "confiance": float(confiance),
+        "notes": notes,
+    }
+
+    response = _execute(
+        _get_client().table(config.SUPABASE_TABLE).insert(payload).select("id"),
+        "l'enregistrement du patient",
     )
-    normal = cursor.fetchone()[0]
-    conn.close()
+
+    rows = response.data or []
+    if not rows or rows[0].get("id") is None:
+        raise DatabaseError(
+            "Supabase n'a renvoyé aucun identifiant après l'insertion du patient."
+        )
+    return int(rows[0]["id"])
+
+
+def get_all_patients() -> list[tuple[Any, ...]]:
+    """Renvoie tous les patients, du plus récent au plus ancien.
+
+    Chaque ligne est un tuple de 12 colonnes dans l'ordre de
+    :data:`PATIENT_COLUMNS` — même contrat que l'ancienne version SQLite,
+    ce qui permet à ``app.py`` de construire son DataFrame tel quel.
+    """
+    response = _execute(
+        _get_client()
+        .table(config.SUPABASE_TABLE)
+        .select(",".join(PATIENT_COLUMNS))
+        .order("created_at", desc=True)
+        .order("id", desc=True),
+        "la lecture de l'historique des patients",
+    )
+    return [_row_to_tuple(row) for row in (response.data or [])]
+
+
+def get_patient_by_id(patient_id: int) -> tuple[Any, ...] | None:
+    """Renvoie le patient correspondant à ``patient_id``, ou ``None``."""
+    response = _execute(
+        _get_client()
+        .table(config.SUPABASE_TABLE)
+        .select(",".join(PATIENT_COLUMNS))
+        .eq("id", int(patient_id))
+        .limit(1),
+        f"la lecture du patient #{patient_id}",
+    )
+    rows = response.data or []
+    return _row_to_tuple(rows[0]) if rows else None
+
+
+def _exact_count(request: Any, action: str) -> int:
+    """Exécute une requête de comptage exact et renvoie l'entier obtenu."""
+    response = _execute(request, action)
+    return int(response.count or 0)
+
+
+def get_stats() -> dict[str, int]:
+    """Compte les patients par résultat.
+
+    Returns
+    -------
+    dict
+        ``{"total": int, "pneumonie": int, "normal": int}`` — mêmes clés que
+        l'ancienne version SQLite. Les libellés comparés viennent de
+        ``config.RESULT_PNEUMONIA`` / ``config.RESULT_NORMAL`` (source unique
+        des libellés, cf. correction du bug de statistiques).
+    """
+    table = _get_client().table(config.SUPABASE_TABLE)
+
+    total = _exact_count(
+        table.select("id", count=CountMethod.exact),
+        "le comptage total des patients",
+    )
+    pneumonie = _exact_count(
+        table.select("id", count=CountMethod.exact).eq(
+            "resultat", config.RESULT_PNEUMONIA
+        ),
+        "le comptage des cas de pneumonie",
+    )
+    normal = _exact_count(
+        table.select("id", count=CountMethod.exact).eq(
+            "resultat", config.RESULT_NORMAL
+        ),
+        "le comptage des cas normaux",
+    )
     return {"total": total, "pneumonie": pneumonie, "normal": normal}
 
-def delete_patient(patient_id):
-    """Supprime un patient par son ID."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM patients WHERE id = ?", (patient_id,))
-    conn.commit()
-    conn.close()
+
+def delete_patient(patient_id: int) -> bool:
+    """Supprime un patient.
+
+    Returns
+    -------
+    bool
+        ``True`` si une ligne a été supprimée, ``False`` si aucun patient ne
+        porte cet identifiant (même contrat que ``cursor.rowcount > 0``).
+    """
+    response = _execute(
+        _get_client()
+        .table(config.SUPABASE_TABLE)
+        .delete()
+        .eq("id", int(patient_id)),
+        f"la suppression du patient #{patient_id}",
+    )
+    return bool(response.data)
+
+
+if __name__ == "__main__":
+    # Contrôle manuel : « python database.py » (nécessite un .env configuré).
+    try:
+        init_db()
+    except DatabaseError as exc:
+        print(f"[ERREUR] {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print("Connexion Supabase : OK")
+    print("Statistiques :", get_stats())

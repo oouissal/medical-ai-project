@@ -7,7 +7,8 @@ import pandas as pd
 from pathlib import Path
 
 import config
-from database import init_db, save_patient, get_all_patients, get_stats, delete_patient
+from database import (DatabaseError, delete_patient, get_all_patients,
+                      get_stats, init_db, save_patient)
 from pdf_generator import generate_pdf_report
 from gradcam import generate_gradcam
 
@@ -25,7 +26,14 @@ if _css_path.exists():
         st.markdown(f"<style>{_f.read()}</style>", unsafe_allow_html=True)
 
 # ── INIT ───────────────────────────────────────────────────────────────
-init_db()
+# init_db() vérifie la connexion au backend Supabase. Si la configuration
+# est absente ou le projet injoignable, on affiche un message clair et on
+# arrête l'application au lieu de laisser remonter une erreur technique.
+try:
+    init_db()
+except DatabaseError as exc:
+    st.error(f"Base de données Supabase indisponible : {exc}")
+    st.stop()
 
 @st.cache_resource
 def load_model() -> tf.keras.Model:

@@ -23,3 +23,7 @@ reportlab==4.5.1
 scikit-learn==1.9.1
 matplotlib==3.10.9
 
+# Environment variables (.env) + Supabase (PostgreSQL) database backend
+python-dotenv==1.2.1
+supabase==2.31.0
+

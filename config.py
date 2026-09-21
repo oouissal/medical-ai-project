@@ -14,18 +14,59 @@ Import this module instead of redefining constants::
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+try:  # python-dotenv is pinned in requirements.txt
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - degraded mode: plain env vars only
+    load_dotenv = None  # type: ignore[assignment]
 
 # ── Project layout ──────────────────────────────────────────────────────────
 # Directory that contains this file == project root.
 BASE_DIR: Path = Path(__file__).resolve().parent
 
+# Load the project's ".env" (absolute path, so it works from any CWD).
+# Existing environment variables win (load_dotenv never overrides them),
+# which keeps CI / deployment overrides possible.
+if load_dotenv is not None:
+    load_dotenv(dotenv_path=BASE_DIR / ".env")
+
 # ── Model artifacts ─────────────────────────────────────────────────────────
 # Default trained model used by the Streamlit app for inference.
 MODEL_PATH: Path = BASE_DIR / "model" / "chest_xray_model.keras"
 
-# ── Database ────────────────────────────────────────────────────────────────
-# SQLite database file (gitignored — must never be committed: it holds PHI).
+# ── Supabase (PostgreSQL) database ──────────────────────────────────────────
+# Credentials come exclusively from environment variables (".env", never
+# committed — see ".env.example" for setup instructions). Row Level Security
+# is enabled on the table: connect with the service_role / secret key.
+SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
+SUPABASE_TABLE: str = "patients"
+
+# Values that obviously mean "not filled in yet" (copied from .env.example).
+_PLACEHOLDER_MARKERS: tuple[str, ...] = ("your-", "xxxxxxxx", "changeme", "placeholder")
+
+
+def supabase_configured() -> bool:
+    """Return ``True`` when plausible Supabase credentials are available.
+
+    Credentials count as usable when both variables are set, the URL is an
+    http(s) URL, and neither value looks like an untouched placeholder from
+    ``.env.example``.
+    """
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        return False
+    if not SUPABASE_URL.startswith(("http://", "https://")):
+        return False
+    combined = f"{SUPABASE_URL}|{SUPABASE_KEY}".lower()
+    return not any(marker in combined for marker in _PLACEHOLDER_MARKERS)
+
+
+# ── Legacy local database (SQLite) ──────────────────────────────────────────
+# NO LONGER USED by the application — patients now live in Supabase (above).
+# Kept only as the source file for the optional, manual one-off migration
+# script (migrate_to_supabase.py). Gitignored: never commit it (it holds PHI).
 DB_PATH: Path = BASE_DIR / "patients.db"
 
 # ── Dataset (Kaggle "Chest X-Ray Images (Pneumonia)") ──────────────────────

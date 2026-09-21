@@ -17,7 +17,7 @@ sdist/
 var/
 wheels/
 *.egg-info/
-.installed.cfg
+.installed.cfg1 
 *.egg
 MANIFEST
 
@@ -34,6 +34,9 @@ venv.bak/
 .env.*
 *.secret
 secrets.json
+
+# Keep the template committed so the required variables stay documented.
+!.env.example
 
 # ── Databases (patient data must never be committed) ──
 *.db
