@@ -1,3 +1,4 @@
+import html
 import streamlit as st
 import numpy as np
 from PIL import Image
@@ -5,10 +6,11 @@ import tensorflow as tf
 from datetime import date
 import pandas as pd
 from pathlib import Path
+from typing import Any
 
 import config
 from database import (DatabaseError, delete_patient, get_all_patients,
-                      get_stats, init_db, save_patient)
+                      get_patient_by_id, get_stats, init_db, save_patient)
 from pdf_generator import generate_pdf_report
 from gradcam import generate_gradcam
 
@@ -95,6 +97,153 @@ def load_model() -> tf.keras.Model:
             f"Impossible de charger le modèle depuis {config.MODEL_PATH} : {exc}"
         ) from exc
 
+def _fmt(value: Any) -> str:
+    """Format an optional database value for display.
+
+    Parameters
+    ----------
+    value:
+        Raw value coming from Supabase (``None`` for empty columns).
+
+    Returns
+    -------
+    str
+        The value as text, or an em dash when it is missing/empty.
+    """
+    text = "" if value is None else str(value).strip()
+    return text if text else "—"
+
+
+def _selected_row_positions(event: Any) -> list[int]:
+    """Extract the selected row positions from a ``st.dataframe`` event.
+
+    ``st.dataframe(..., on_select="rerun")`` returns an object exposing
+    ``.selection.rows``; depending on the Streamlit build a plain mapping can
+    be returned instead, so both shapes are accepted.
+
+    Parameters
+    ----------
+    event:
+        Value returned by ``st.dataframe`` when row selection is enabled
+        (``None`` when the table was not rendered).
+
+    Returns
+    -------
+    list[int]
+        Zero-based positions of the selected rows, in the order reported by
+        Streamlit. Empty when nothing is selected.
+    """
+    if event is None:
+        return []
+
+    selection = getattr(event, "selection", None)
+    if selection is None and isinstance(event, dict):
+        selection = event.get("selection")
+
+    rows = getattr(selection, "rows", None)
+    if rows is None and isinstance(selection, dict):
+        rows = selection.get("rows")
+
+    positions: list[int] = []
+    for row in rows or []:
+        try:
+            positions.append(int(row))
+        except (TypeError, ValueError):
+            continue
+    return positions
+
+
+def render_patient_detail(patient_id: int) -> None:
+    """Render the full record of one patient as a read-only card.
+
+    Reads the row through :func:`database.get_patient_by_id` and mirrors the
+    column order of :data:`database.PATIENT_COLUMNS`. The uploaded radiograph
+    is **not** persisted in the database (no such column exists), so the card
+    states that explicitly instead of showing a placeholder image.
+
+    Every value coming from the database is HTML-escaped: patient names and
+    notes are free text entered by the user, and the card is injected with
+    ``unsafe_allow_html=True``.
+
+    Parameters
+    ----------
+    patient_id:
+        Primary key of the patient to display.
+    """
+    st.markdown('<div class="section-title">Fiche patient</div>', unsafe_allow_html=True)
+
+    try:
+        patient = get_patient_by_id(int(patient_id))
+    except DatabaseError as exc:
+        st.error(f"Impossible de charger la fiche patient #{patient_id} : {exc}")
+        return
+
+    if patient is None:
+        st.warning(f"Aucun patient ne porte l'identifiant #{patient_id}.")
+        return
+
+    (
+        pid, nom, prenom, age, sexe, telephone,
+        medecin, date_examen, resultat, confiance, notes, created_at,
+    ) = patient
+
+    try:
+        confidence = float(confiance)
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    is_pneumonia = str(resultat) == config.RESULT_PNEUMONIA
+    badge_class = "badge-red" if is_pneumonia else "badge-green"
+    badge_icon = "⚠️" if is_pneumonia else "✅"
+
+    # Rows of the record, rendered with the .detail-* classes from style.css.
+    # html.escape() is required: names/notes are free text typed by the user.
+    rows = (
+        ("Nom", _fmt(nom)),
+        ("Prénom", _fmt(prenom)),
+        ("Âge", f"{_fmt(age)} ans"),
+        ("Sexe", _fmt(sexe)),
+        ("Téléphone", _fmt(telephone)),
+        ("Médecin", _fmt(medecin)),
+        ("Date d'examen", _fmt(date_examen)),
+        ("Enregistré le", _fmt(created_at)),
+        ("Notes", _fmt(notes)),
+    )
+    rows_html = "".join(
+        '<div class="detail-row">'
+        f'<div class="detail-label">{html.escape(label)}</div>'
+        f'<div class="detail-value">{html.escape(value)}</div>'
+        "</div>"
+        for label, value in rows
+    )
+
+    # Single-line HTML blocks only: a blank line would terminate the raw HTML
+    # block and Streamlit would print the markup as text (same pitfall as the
+    # stylesheet, see _load_css).
+    st.markdown(
+        '<div class="detail-card">'
+        '<div class="detail-header">'
+        f'<div class="detail-name">Patient #{int(pid)} — '
+        f"{html.escape(_fmt(prenom))} {html.escape(_fmt(nom))}</div>"
+        f'<div class="detail-badge {badge_class}">{badge_icon} '
+        f"{html.escape(str(resultat))} — {confidence:.2f}%</div>"
+        "</div>"
+        f"{rows_html}"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    st.progress(
+        max(0.0, min(1.0, confidence / 100.0)),
+        text=f"Confiance du modèle : {confidence:.2f}%",
+    )
+
+    st.info(
+        "La radiographie n'est pas stockée en base de données : elle n'est "
+        "conservée que dans le rapport PDF généré au moment de l'analyse."
+    )
+
+
 model = load_model()
 
 # ── SIDEBAR ────────────────────────────────────────────────────────────
@@ -165,7 +314,7 @@ if page == "🩺 Nouvelle Analyse":
             with col_img:
                 st.markdown('<div class="section-title">Radiographie</div>',
                             unsafe_allow_html=True)
-                st.image(image, use_container_width=True)
+                st.image(image, width="stretch")
 
             with col_res:
 
@@ -204,7 +353,7 @@ if page == "🩺 Nouvelle Analyse":
                 if gradcam_overlay is not None:
                     st.markdown("<div class='section-title'>Carte de chaleur (Grad-CAM)</div>",
                                 unsafe_allow_html=True)
-                    st.image(gradcam_overlay, use_container_width=True,
+                    st.image(gradcam_overlay, width="stretch",
                              caption="Régions influençant la prédiction (rouge = forte contribution)")
 
                 st.markdown('</div>', unsafe_allow_html=True)  # end result-container
@@ -253,6 +402,15 @@ elif page == "📋 Historique Patients":
 
     st.markdown("<h1>📋 Historique Patients</h1>", unsafe_allow_html=True)
 
+    # ── Clear the table selection requested by a previous run ─────────────
+    # Streamlit refuses writes to a widget's state once the widget has been
+    # instantiated in the same run, so the reset asked for by the fiche's close
+    # button is applied here, *before* the table exists. Row selection is
+    # persistent widget state: without this reset the stale selection would
+    # reopen the fiche on the next rerun.
+    if st.session_state.pop("_clear_history_selection", False):
+        st.session_state["history_table"] = {"selection": {"rows": [], "columns": []}}
+
     patients = get_all_patients()
 
     if not patients:
@@ -295,9 +453,58 @@ elif page == "📋 Historique Patients":
         def color(val):
             return "color:#c62828;font-weight:bold" if config.RESULT_PNEUMONIA in str(val) else "color:#2e7d32;font-weight:bold"
 
+        df_page = df_page.reset_index(drop=True)
+
+        selection_event = None
         if not df_page.empty:
             styled = df_page.style.map(color, subset=["Résultat"])
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            selection_event = st.dataframe(
+                styled,
+                width="stretch",
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-row",
+                key="history_table",
+            )
+            st.caption("Cliquez sur une ligne du tableau pour ouvrir la fiche du patient.")
+
+        # ── Open the detail view when a row is clicked ────────────
+        # Row selection is *persistent* widget state, so a stale selection can
+        # be re-delivered on reruns the user did not trigger by clicking the
+        # table. The close button resets the selection (through the
+        # "_clear_history_selection" flag consumed at the top of this page), so
+        # any selection observed here is a genuine click and opens the fiche for
+        # the clicked row. Clicking the same row again after closing also works,
+        # because the selection was cleared in between.
+        selected_positions = _selected_row_positions(selection_event)
+        if selected_positions and selected_positions[0] < len(df_page):
+            st.session_state["detail_patient_id"] = int(
+                df_page.iloc[selected_positions[0]]["ID"]
+            )
+
+        # ── Manual lookup (works even when the table is filtered) ─
+        lookup_left, lookup_right = st.columns([3, 1])
+        with lookup_left:
+            lookup_id = st.number_input(
+                "Ouvrir une fiche par identifiant",
+                min_value=1,
+                step=1,
+                key="detail_lookup_id",
+            )
+        with lookup_right:
+            st.write("")
+            if st.button("🔍 Voir la fiche", key="detail_lookup_button"):
+                st.session_state["detail_patient_id"] = int(lookup_id)
+
+        # ── Detail panel (uses the previously unused get_patient_by_id) ──
+        if st.session_state.get("detail_patient_id") is not None:
+            render_patient_detail(int(st.session_state["detail_patient_id"]))
+            if st.button("✖ Fermer la fiche", key="detail_close_button"):
+                st.session_state["detail_patient_id"] = None
+                # Ask the next run to clear the table's row selection, so the
+                # stale selection cannot reopen the fiche.
+                st.session_state["_clear_history_selection"] = True
+                st.rerun()
 
         # ── Delete section ───────────────────────────────────────
         with st.expander("🗑️ Supprimer un patient"):

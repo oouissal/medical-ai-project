@@ -90,6 +90,10 @@ button[kind="formSubmit"] {
     background: linear-gradient(90deg, #1565c0, #42a5f5) !important;
     color: white !important;
     font-weight: bold !important;
+    font-size: 16px !important;
+    border: none !important;
+    box-shadow: 0 2px 6px rgba(21, 101, 192, 0.3) !important;
+}
 
 /* ── Section titles ──────────────────────────────────────── */
 .section-title {
@@ -210,7 +214,85 @@ input, textarea, .stSelectbox > div > div {
     border-radius: 10px !important;
 }
 
-    font-size: 16px !important;
-    border: none !important;
-    box-shadow: 0 2px 6px rgba(21, 101, 192, 0.3) !important;
+/* --- Patient detail view (Historique Patients) ------------ */
+.detail-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 4px 0 12px 0;
+}
+
+.detail-name {
+    font-size: 22px;
+    font-weight: 700;
+    color: #1a237e;
+}
+
+.detail-badge {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 700;
+    border: 2px solid transparent;
+    white-space: nowrap;
+}
+
+.detail-badge.badge-red {
+    background: #ffebee;
+    color: #b71c1c;
+    border-color: #c62828;
+}
+
+.detail-badge.badge-green {
+    background: #e8f5e9;
+    color: #1b5e20;
+    border-color: #2e7d32;
+}
+
+.detail-card {
+    background: #ffffff;
+    border: 1px solid #e3f2fd;
+    border-radius: 14px;
+    padding: 18px 24px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.detail-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 0;
+    border-bottom: 1px dashed #e3f2fd;
+}
+
+.detail-row:last-child {
+    border-bottom: none;
+}
+
+.detail-label {
+    flex: 0 0 150px;
+    color: #5c6b7a;
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.detail-value {
+    flex: 1 1 180px;
+    color: #1c2733;
+    font-size: 15px;
+    word-break: break-word;
+}
+
+/* Stacked layout on narrow screens (labels above values) */
+@media (max-width: 640px) {
+    .detail-label {
+        flex: 1 1 100%;
+    }
+    .detail-name {
+        font-size: 19px;
+    }
 }
