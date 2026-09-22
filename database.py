@@ -6,6 +6,7 @@ Les signatures publiques sont **identiques** à la version SQLite, donc
 
 - :func:`init_db`           — vérifie la connexion au backend ;
 - :func:`save_patient`      — insère un patient et renvoie son ``id`` (int) ;
+- :func:`update_patient`    — modifie téléphone / médecin / notes d'un patient ;
 - :func:`get_all_patients`  — renvoie des tuples de 12 colonnes (id → created_at) ;
 - :func:`get_patient_by_id` — renvoie un tuple de 12 colonnes, ou ``None`` ;
 - :func:`get_stats`         — renvoie ``{"total", "pneumonie", "normal"}`` ;
@@ -44,6 +45,14 @@ PATIENT_COLUMNS: tuple[str, ...] = (
     "id", "nom", "prenom", "age", "sexe", "telephone",
     "medecin", "date_examen", "resultat", "confiance", "notes", "created_at",
 )
+
+# Colonnes administratives qu'un utilisateur peut corriger après l'analyse.
+# ``resultat`` et ``confiance`` en sont volontairement exclus : ils constituent
+# le compte rendu du modèle et ne doivent jamais être réécrits à la main.
+# Toute modification passe par :func:`update_patient`, qui ne construit sa
+# requête qu'à partir de ces trois clés (garantie structurelle, et non simple
+# convention documentaire).
+EDITABLE_COLUMNS: tuple[str, ...] = ("telephone", "medecin", "notes")
 
 # Délai (en secondes) au-delà duquel un appel Supabase est abandonné.
 REQUEST_TIMEOUT: float = 15.0
@@ -191,6 +200,73 @@ def save_patient(
             "Supabase n'a renvoyé aucun identifiant après l'insertion du patient."
         )
     return int(rows[0]["id"])
+
+
+def update_patient(
+    patient_id: int,
+    telephone: str | None = None,
+    medecin: str | None = None,
+    notes: str | None = None,
+) -> bool:
+    """Met à jour les informations administratives d'un patient.
+
+    Seules les colonnes de :data:`EDITABLE_COLUMNS` (``telephone``, ``medecin``,
+    ``notes``) peuvent être modifiées. Le résultat du modèle (``resultat``) et
+    sa ``confiance`` sont protégés **structurellement** : la requête n'est
+    construite qu'à partir de ces trois clés, même si un appelant tente de
+    passer autre chose.
+
+    Un paramètre laissé à ``None`` n'est pas envoyé à Supabase (mise à jour
+    partielle) ; une chaîne vide efface au contraire la valeur, ce qui reste
+    cohérent avec :func:`save_patient`, qui enregistre déjà ``""`` pour un
+    champ laissé vide au moment de l'analyse.
+
+    Parameters
+    ----------
+    patient_id:
+        Identifiant du patient à modifier.
+    telephone, medecin, notes:
+        Nouvelles valeurs ; ``None`` laisse la colonne correspondante inchangée.
+
+    Returns
+    -------
+    bool
+        ``True`` si une ligne a été modifiée, ``False`` si aucun patient ne
+        porte cet identifiant (même contrat que :func:`delete_patient`).
+
+    Raises
+    ------
+    ValueError
+        Si les trois champs valent ``None`` (rien à mettre à jour).
+    DatabaseError
+        En cas d'échec réseau ou d'erreur renvoyée par l'API PostgREST.
+    """
+    provided: dict[str, Any] = {
+        "telephone": telephone,
+        "medecin": medecin,
+        "notes": notes,
+    }
+    changes: dict[str, Any] = {
+        column: value for column, value in provided.items() if value is not None
+    }
+    if not changes:
+        raise ValueError(
+            "Aucun champ à mettre à jour : fournissez au moins l'un de "
+            f"{', '.join(EDITABLE_COLUMNS)}."
+        )
+
+    # ``.select("id")`` force ``return=representation`` : la réponse contient
+    # alors les lignes réellement modifiées, ce qui permet de distinguer une
+    # mise à jour réussie d'un identifiant inexistant.
+    response = _execute(
+        _get_client()
+        .table(config.SUPABASE_TABLE)
+        .update(changes)
+        .eq("id", int(patient_id))
+        .select("id"),
+        f"la mise à jour du patient #{patient_id}",
+    )
+    return bool(response.data)
 
 
 def get_all_patients() -> list[tuple[Any, ...]]:

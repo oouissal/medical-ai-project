@@ -10,7 +10,8 @@ from typing import Any
 
 import config
 from database import (DatabaseError, delete_patient, get_all_patients,
-                      get_patient_by_id, get_stats, init_db, save_patient)
+                      get_patient_by_id, get_stats, init_db, save_patient,
+                      update_patient)
 from pdf_generator import generate_pdf_report
 from gradcam import generate_gradcam
 
@@ -114,6 +115,33 @@ def _fmt(value: Any) -> str:
     return text if text else "—"
 
 
+def _edit_value(value: Any) -> str:
+    """Format an optional database value for an editable text widget.
+
+    Unlike :func:`_fmt`, an empty column must stay **empty** here: a text input
+    prefilled with an em dash would write that dash back into the database as
+    if the user had typed it.
+
+    Parameters
+    ----------
+    value:
+        Raw value coming from Supabase (``None`` for empty columns).
+
+    Returns
+    -------
+    str
+        The value as text, or ``""`` when it is missing.
+    """
+    return "" if value is None else str(value)
+
+
+# Session key used to carry a confirmation message across the ``st.rerun()``
+# that follows an edit. A plain ``st.success()`` would be wiped by the rerun
+# before the user could read it, so the message is stashed in the session state
+# and displayed by :func:`render_patient_detail` on the next pass.
+_FLASH_KEY = "_flash_message"
+
+
 def _selected_row_positions(event: Any) -> list[int]:
     """Extract the selected row positions from a ``st.dataframe`` event.
 
@@ -154,7 +182,7 @@ def _selected_row_positions(event: Any) -> list[int]:
 
 
 def render_patient_detail(patient_id: int) -> None:
-    """Render the full record of one patient as a read-only card.
+    """Render one patient's full record, with an inline edit form.
 
     Reads the row through :func:`database.get_patient_by_id` and mirrors the
     column order of :data:`database.PATIENT_COLUMNS`. The uploaded radiograph
@@ -165,12 +193,22 @@ def render_patient_detail(patient_id: int) -> None:
     notes are free text entered by the user, and the card is injected with
     ``unsafe_allow_html=True``.
 
+    Below the card, an expander allows correcting the administrative fields
+    (``telephone``, ``medecin``, ``notes``) through
+    :func:`database.update_patient`. The AI result and its confidence are shown
+    as read-only: they are the model's output and cannot be edited here.
+
     Parameters
     ----------
     patient_id:
         Primary key of the patient to display.
     """
     st.markdown('<div class="section-title">Fiche patient</div>', unsafe_allow_html=True)
+
+    # Confirmation stashed by a previous edit (see _FLASH_KEY).
+    flash = st.session_state.pop(_FLASH_KEY, None)
+    if flash:
+        st.success(flash)
 
     try:
         patient = get_patient_by_id(int(patient_id))
@@ -242,6 +280,56 @@ def render_patient_detail(patient_id: int) -> None:
         "La radiographie n'est pas stockée en base de données : elle n'est "
         "conservée que dans le rapport PDF généré au moment de l'analyse."
     )
+
+    # ── Edition of the administrative fields ─────────────────────────────
+    # Only telephone / medecin / notes are editable. The model's verdict
+    # (resultat / confiance) is deliberately excluded: it is the AI's output
+    # and database.update_patient cannot even receive those columns.
+    with st.expander("✏️ Modifier les informations (téléphone, médecin, notes)"):
+        st.caption(
+            "Le résultat de l'analyse (Pneumonie / Normal) et son niveau de "
+            "confiance ne sont pas modifiables : ils constituent le compte "
+            "rendu du modèle."
+        )
+
+        # One form per patient (key includes the id) so that switching to
+        # another fiche rebuilds the widgets with that patient's values.
+        with st.form(key=f"edit_patient_{int(pid)}"):
+            edit_left, edit_right = st.columns(2)
+            with edit_left:
+                new_telephone = st.text_input(
+                    "Téléphone", value=_edit_value(telephone)
+                )
+            with edit_right:
+                new_medecin = st.text_input("Médecin", value=_edit_value(medecin))
+            new_notes = st.text_area("Notes", value=_edit_value(notes), height=100)
+            edit_submitted = st.form_submit_button("💾 Enregistrer les modifications")
+
+        if edit_submitted:
+            try:
+                updated = update_patient(
+                    int(pid),
+                    telephone=new_telephone.strip(),
+                    medecin=new_medecin.strip(),
+                    notes=new_notes.strip(),
+                )
+            except (DatabaseError, ValueError) as exc:
+                st.error(
+                    f"Impossible de mettre à jour le patient #{int(pid)} : {exc}"
+                )
+            else:
+                if updated:
+                    # Carried across the rerun below, otherwise the message
+                    # would disappear before the user could read it.
+                    st.session_state[_FLASH_KEY] = (
+                        f"Patient #{int(pid)} mis à jour avec succès."
+                    )
+                    st.rerun()
+                else:
+                    st.warning(
+                        f"Aucun patient ne porte l'identifiant #{int(pid)} : "
+                        "aucune modification enregistrée."
+                    )
 
 
 model = load_model()
