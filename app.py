@@ -243,6 +243,8 @@ def render_patient_detail(patient_id: int) -> None:
     flash = st.session_state.pop(_FLASH_KEY, None)
     if flash:
         st.success(flash)
+        # Ephemeral confirmation in the corner, next to the persistent banner.
+        st.toast(flash, icon="✏️")
 
     try:
         patient = get_patient_by_id(int(patient_id))
@@ -495,9 +497,13 @@ if page == "🩺 Nouvelle Analyse":
                     f"enregistré : {exc}. Vérifiez la connexion Internet et "
                     "la configuration Supabase (.env)."
                 )
+                st.toast("Enregistrement impossible", icon="⚠️")
 
             if patient_id is not None:
                 st.success(f"Patient enregistré #{patient_id}")
+                # Ephemeral confirmation in the top-right corner, next to
+                # the persistent banner above (a toast lasts a few seconds).
+                st.toast(f"Patient #{patient_id} enregistré", icon="✅")
 
                 # ── PDF report download ───────────────────────────────
                 # Builds the medical report via the existing
@@ -521,6 +527,7 @@ if page == "🩺 Nouvelle Analyse":
                         confiance=float(conf),
                         image_pil=image,
                     )
+                    st.toast("Rapport PDF généré", icon="📄")
                     st.download_button(
                         label="📄 Télécharger le rapport PDF",
                         data=pdf_bytes,
@@ -562,6 +569,8 @@ elif page == "📋 Historique Patients":
     _page_flash = st.session_state.pop(_PAGE_FLASH_KEY, None)
     if _page_flash:
         st.success(_page_flash)
+        # Ephemeral toast next to the persistent banner (deletion feedback).
+        st.toast(_page_flash, icon="🗑️")
 
     patients = _fetch_patients()
 
