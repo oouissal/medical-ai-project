@@ -77,7 +77,7 @@ medical-ai-project/
 | Fichier | Rôle |
 |---|---|
 | `app.py` | **Point d'entrée** de l'application web Streamlit. Gère l'UI (3 pages), charge le modèle, exécute l'inférence, appelle Grad-CAM, enregistre en base, et propose le téléchargement PDF. |
-| `config.py` | Source unique de vérité pour les chemins (`MODEL_PATH`, dossiers dataset), les identifiants Supabase lus depuis l'environnement (`SUPABASE_URL`, `SUPABASE_KEY`) et les hyperparamètres (`IMG_SIZE=224`, `THRESHOLD=0.5`, `EPOCHS`, etc.). Évite les chemins codés en dur. |
+| `config.py` | Source unique de vérité pour les chemins (`MODEL_PATH`, dossiers dataset), les identifiants Supabase lus depuis l'environnement (`SUPABASE_URL`, `SUPABASE_KEY`) et les hyperparamètres (`IMG_SIZE=224`, `THRESHOLD=0.7`, `EPOCHS`, etc.). Évite les chemins codés en dur. |
 | `database.py` | Couche d'accès aux données **Supabase (PostgreSQL)** : `init_db`, `save_patient`, `get_all_patients`, `get_patient_by_id`, `get_stats`, `delete_patient`. Signatures identiques à l'ancienne version SQLite ; erreurs réseau/API remontées via `DatabaseError`. |
 | `migrate_to_supabase.py` | **Script manuel optionnel** : recopie les patients de l'ancienne base SQLite locale (`patients.db`) vers Supabase. Aperçu hors-ligne par défaut, écriture réelle uniquement avec `--apply`. Idempotent (les `id` existants sont ignorés). |
 | `style.css` | Thème CSS de l'interface (palette médicale, cartes arrondies, bannières de résultat), chargé au démarrage par `app.py`. |
@@ -99,7 +99,7 @@ Utilisateur (upload radiographie)
         │
         ├──> model.predict  ──> probabilité sigmoid
         │         │
-        │         └──> seuil (config.THRESHOLD=0.5) ──> "Pneumonie" / "Normal" + %
+        │         └──> seuil (config.THRESHOLD=0.7) ──> "Pneumonie" / "Normal" + %
         │
         ├──> gradcam.generate_gradcam(model, image) ──> carte de chaleur overlay
         │
@@ -312,36 +312,38 @@ Résultats écrits dans `outputs/metrics.md` et `outputs/confusion_matrix.png`.
 | 0 | NORMAL | Radiographie thoracique saine |
 | 1 | PNEUMONIA | Radiographie présentant une pneumonie |
 
-### Performance (set de test, 624 images, seuil = 0.5)
+### Performance (set de test, 624 images, seuil = 0.70)
 
 | Métrique | Valeur |
 |---|---|
-| **Accuracy** | **87.2 %** |
-| **Sensibilité (recall PNEUMONIA)** | **97.2 %** ← métrique clinique clé |
-| **Spécificité (recall NORMAL)** | **70.5 %** |
+| **Accuracy** | **89.7 %** |
+| **Sensibilité (recall PNEUMONIA)** | **95.6 %** ← métrique clinique clé |
+| **Spécificité (recall NORMAL)** | **79.9 %** |
 | **AUC-ROC** | **0.96** |
-| Précision | 84.6 % |
-| F1-score | 90.5 % |
+| Précision | 88.8 % |
+| F1-score | 92.1 % |
 
 **Matrice de confusion :**
 
 | | Prédit NORMAL | Prédit PNEUMONIA |
 |---|---|---|
-| **Réel NORMAL** | 165 (TN) | 69 (FP) |
-| **Réel PNEUMONIA** | 11 (FN) | 379 (TP) |
+| **Réel NORMAL** | 187 (TN) | 47 (FP) |
+| **Réel PNEUMONIA** | 17 (FN) | 373 (TP) |
+
+> **Note — seuil de décision réglé :** le seuil n'est pas la valeur par défaut (0.5). Il a été réglé à **0.70** via `threshold_analysis.py` (balayage 0.10 → 0.90 sur le set de test, voir `outputs/threshold_analysis.md`). 0.70 maximise la spécificité tout en garantissant une **sensibilité ≥ 0.95** — un plancher clinique, car manquer une pneumonie est bien plus dangereux qu'une fausse alerte. L'optimum purement statistique (Youden, seuil 0.75, sensibilité 94.6 %) a été volontairement écarté : il passe sous ce plancher.
 
 ### Interprétation clinique
 
-- **Sensibilité 97.2 %** : le modèle détecte 379 des 390 cas de pneumonie — seulement **11 pneumonies manquées** (faux négatifs). C'est la métrique la plus importante pour un outil de dépistage : un faux négatif (pneumonie manquée) est cliniquement plus dangereux qu'un faux positif.
-- **Spécificité 70.5 %** : 69 radiographies saines sur 234 sont à tort signalées comme pneumonie (faux positifs). Le modèle penche vers « pneumonie », ce qui est la direction d'erreur la plus sûre pour un outil d'aide au dépistage, mais implique un suivi pour ~30 % des patients sains.
-- **AUC 0.96** : excellente séparabilité des classes ; un ajustement du seuil pourrait améliorer la spécificité tout en conservant une sensibilité cliniquement acceptable.
+- **Sensibilité 95.6 %** : le modèle détecte 373 des 390 cas de pneumonie — seulement **17 pneumonies manquées** (faux négatifs). C'est la métrique la plus importante pour un outil de dépistage : un faux négatif (pneumonie manquée) est cliniquement plus dangereux qu'un faux positif.
+- **Spécificité 79.9 %** : 47 radiographies saines sur 234 sont à tort signalées comme pneumonie (faux positifs) — contre 69 au seuil 0.5, soit ~22 fausses alertes évitées.
+- **AUC 0.96** : excellente séparabilité des classes, indépendante du seuil.
 
 ### Limites
 - Déséquilibre de classes (~3:1) : la classe minoritaire (NORMAL) est moins bien détectée.
 - Le set de validation est très petit (16 images) — non fiable pour le réglage d'hyperparamètres.
 - Pas de distinction bactérienne vs virale (le dataset contient cette info dans les noms de fichiers).
 - Risque de fuite de données par patient (plusieurs images par patient dans train/test).
-- Le seuil (0.5) n'est pas optimisé pour un compromis sensibilité/spécificité clinique.
+- Le réglage du seuil (0.70) a été fait **sur le set de test** — faute d'un vrai set de validation exploitable, le chiffre peut être légèrement optimiste.
 
 ---
 

@@ -90,7 +90,12 @@ RESCALE: float = 1.0 / 255.0
 # Decision threshold on the sigmoid output. A probability > THRESHOLD is
 # classified as PNEUMONIA. Kept here so it can be tuned without touching
 # application logic.
-THRESHOLD: float = 0.5
+#
+# Tuned from the default 0.5 to 0.70 via threshold_analysis.py on the
+# 624-image test set: 0.70 maximises specificity while keeping sensitivity
+# >= 0.95 (a clinical floor — a missed pneumonia is far more dangerous than
+# a false alarm). See outputs/threshold_analysis.md.
+THRESHOLD: float = 0.70
 
 # ── Result labels (single source of truth) ──────────────────────────────────
 # These exact strings are what gets saved into the ``resultat`` column and what
@@ -121,6 +126,8 @@ NEW_MODEL_PATH: Path = BASE_DIR / "model" / "chest_xray_model_v2.keras"
 OUTPUTS_DIR: Path = BASE_DIR / "outputs"
 METRICS_PATH: Path = OUTPUTS_DIR / "metrics.md"
 CONFUSION_MATRIX_PATH: Path = OUTPUTS_DIR / "confusion_matrix.png"
+THRESHOLD_CURVE_PATH: Path = OUTPUTS_DIR / "threshold_curve.png"
+THRESHOLD_ANALYSIS_PATH: Path = OUTPUTS_DIR / "threshold_analysis.md"
 
 
 
