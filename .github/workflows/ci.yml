@@ -1,0 +1,48 @@
+# ──────────────────────────────────────────────────────────────────
+# Medical AI — lightweight CI
+#
+# Portfolio-grade smoke pipeline: no secrets, no dataset, no model.
+# It checks syntax on every tracked Python file and proves the
+# offline-safe module import chain (config / database / pdf_generator /
+# gradcam) plus the shared constants the app depends on.
+#
+# Deliberately NOT covered here (they need local assets):
+#   - app.py boot (needs the .keras model),
+#   - evaluate.py / train.py / threshold_analysis.py (need the dataset),
+#   - live Supabase calls (need .env credentials).
+# ──────────────────────────────────────────────────────────────────
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Syntax check (py_compile on all tracked Python files)
+        run: |
+          python -m py_compile $(git ls-files '*.py')
+
+      - name: Import-chain smoke tests (pytest)
+        run: |
+          python -m pytest tests/ -v

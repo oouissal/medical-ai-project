@@ -27,3 +27,6 @@ matplotlib==3.10.9
 python-dotenv==1.2.1
 supabase==2.31.0
 
+# CI / development (tests run by .github/workflows/ci.yml)
+pytest==9.1.1
+
