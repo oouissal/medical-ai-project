@@ -751,5 +751,63 @@ else:
                                              "Téléphone", "Médecin", "Date examen",
                                              "Résultat", "Confiance", "Notes", "Créé"])
         st.bar_chart(df["Résultat"].value_counts())
+
+        # ── Time series: patients analysed per day/week ──────────
+        # "Créé" comes from Supabase as "YYYY-MM-DD HH:MM:SS" (normalized by
+        # database._row_to_tuple); unparseable values are ignored rather than
+        # crashing the page.
+        st.markdown('<div class="section-title">Activité dans le temps</div>',
+                    unsafe_allow_html=True)
+        try:
+            created = pd.to_datetime(df["Créé"], errors="coerce").dropna()
+        except Exception:
+            created = pd.Series(dtype="datetime64[ns]")
+
+        if created.empty:
+            st.info("Aucune date d'enregistrement exploitable pour le graphique temporel.")
+        else:
+            granularity = st.radio(
+                "Granularité",
+                ["Par jour", "Par semaine"],
+                horizontal=True,
+                key="stats_granularity",
+            )
+            if granularity == "Par jour":
+                series = created.dt.date.value_counts().sort_index()
+                axis_label = "Date"
+            else:
+                # ISO weeks starting on Monday (to_period("W").start_time).
+                series = (
+                    created.dt.to_period("W")
+                    .dt.start_time.dt.date.value_counts().sort_index()
+                )
+                axis_label = "Semaine du"
+            st.line_chart(series.rename("Patients"),
+                          x_label=axis_label, y_label="Patients")
+            if len(series) == 1:
+                st.caption("Les données couvrent une seule "
+                           + ("journée." if granularity == "Par jour" else "semaine."))
+
+        # ── Age distribution ────────────────────────────────────
+        st.markdown('<div class="section-title">Répartition par âge</div>',
+                    unsafe_allow_html=True)
+        ages = pd.to_numeric(df["Âge"], errors="coerce").dropna()
+        # A histogram over one or two patients is noise, not signal.
+        MIN_PATIENTS_AGE_HIST = 3
+        if len(ages) < MIN_PATIENTS_AGE_HIST:
+            st.info(
+                f"Pas encore assez de patients pour la répartition par âge "
+                f"(minimum {MIN_PATIENTS_AGE_HIST} enregistrés)."
+            )
+        else:
+            # 10-year buckets: 0-9, 10-19, ..., 90-99, 100+.
+            bins = list(range(0, 101, 10)) + [131]
+            labels = [f"{b}-{b + 9} ans" for b in range(0, 100, 10)] + ["100+ ans"]
+            binned = pd.cut(ages, bins=bins, labels=labels, right=False)
+            # reindex() forces the natural bin order (alphabetical sorting
+            # would put "100+ ans" before "10-19 ans").
+            counts = binned.value_counts().reindex(labels).fillna(0).astype(int)
+            st.bar_chart(counts.rename("Patients"),
+                         x_label="Tranche d'âge", y_label="Patients")
     else:
-        st.info("Aucune donnée disponible pour le graphique.")
+        st.info("Aucun patient enregistré : aucune statistique à afficher.")
