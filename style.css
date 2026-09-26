@@ -227,6 +227,7 @@ input, textarea, .stSelectbox > div > div {
     font-size: 22px;
     font-weight: 700;
     color: #1a237e;
+    word-break: break-word;
 }
 
 .detail-badge {
@@ -287,13 +288,51 @@ input, textarea, .stSelectbox > div > div {
     word-break: break-word;
 }
 
-/* Stacked layout on narrow screens (labels above values) */
+/* ── Responsive behaviour ─────────────────────────────────────────
+   Streamlit stacks st.columns() automatically when the viewport is too
+   narrow for them, so every page already reflows to a single column on
+   small screens (form fields, image/result, metric cards, search...).
+   These rules only reduce the fixed paddings/font sizes so the stacked
+   cards, banners and fiche stay comfortable on narrow windows. */
 @media (max-width: 640px) {
     .detail-label {
         flex: 1 1 100%;
     }
     .detail-name {
         font-size: 19px;
+    }
+    .form-card {
+        padding: 16px !important;
+    }
+    .result-container {
+        padding: 16px;
+    }
+    .result-pneumonia,
+    .result-normal {
+        padding: 16px;
+        font-size: 18px;
+    }
+    .metric-card {
+        padding: 14px;
+    }
+    .metric-card .metric-value {
+        font-size: 26px;
+    }
+    .detail-card {
+        padding: 14px 16px;
+    }
+}
+
+@media (max-width: 480px) {
+    .sidebar-logo .logo-icon {
+        font-size: 36px;
+    }
+    .result-pneumonia,
+    .result-normal {
+        font-size: 16px;
+    }
+    .metric-card .metric-value {
+        font-size: 22px;
     }
 }
 
