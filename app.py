@@ -153,6 +153,29 @@ _PAGE_FLASH_KEY = "_history_page_flash"
 _CLEAR_DELETE_FORM_KEY = "_clear_delete_form"
 
 
+def _fetch_patients() -> list[tuple[Any, ...]] | None:
+    """Load the patient list, degrading to a friendly banner on failure.
+
+    Returns
+    -------
+    list of tuples or None
+        The patient rows, or ``None`` when the database could not be
+        reached — in that case an error banner has already been rendered
+        and the caller should skip its content so a broken connection is
+        not mistaken for an empty database.
+    """
+    with st.spinner("Chargement des patients..."):
+        try:
+            return get_all_patients()
+        except DatabaseError as exc:
+            st.error(
+                "Impossible de charger les données patients : "
+                f"{exc}. Vérifiez la connexion Internet et la configuration "
+                "Supabase (.env)."
+            )
+            return None
+
+
 def _selected_row_positions(event: Any) -> list[int]:
     """Extract the selected row positions from a ``st.dataframe`` event.
 
@@ -457,42 +480,60 @@ if page == "🩺 Nouvelle Analyse":
 
                 st.markdown('</div>', unsafe_allow_html=True)  # end result-container
 
-            patient_id = save_patient(
-                nom, prenom, age, sexe, telephone, medecin,
-                date_examen.strftime("%d/%m/%Y"), result, conf, notes
-            )
-
-            st.success(f"Patient enregistré #{patient_id}")
-
-            # ── PDF report download ───────────────────────────────────────
-            # Builds the medical report via the existing generate_pdf_report()
-            # and offers it for download. The report includes the patient
-            # info, the AI result + confidence, and the uploaded X-ray.
-            patient_info = {
-                "nom": nom,
-                "prenom": prenom,
-                "age": age,
-                "sexe": sexe,
-                "telephone": telephone,
-                "medecin": medecin,
-                "date_examen": date_examen.strftime("%d/%m/%Y"),
-                "notes": notes,
-            }
+            # ── Persist the record ──────────────────────────────────────
+            # The analysis result stays visible even when the database is
+            # unreachable: the error is reported, not a traceback.
             try:
-                pdf_bytes = generate_pdf_report(
-                    patient_info=patient_info,
-                    resultat=result,
-                    confiance=float(conf),
-                    image_pil=image,
+                patient_id = save_patient(
+                    nom, prenom, age, sexe, telephone, medecin,
+                    date_examen.strftime("%d/%m/%Y"), result, conf, notes
                 )
-                st.download_button(
-                    label="📄 Télécharger le rapport PDF",
-                    data=pdf_bytes,
-                    file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
-                    mime="application/pdf",
+            except DatabaseError as exc:
+                patient_id = None
+                st.error(
+                    "L'analyse a réussi, mais le patient n'a pas pu être "
+                    f"enregistré : {exc}. Vérifiez la connexion Internet et "
+                    "la configuration Supabase (.env)."
                 )
-            except Exception as exc:
-                st.warning(f"Impossible de générer le rapport PDF : {exc}")
+
+            if patient_id is not None:
+                st.success(f"Patient enregistré #{patient_id}")
+
+                # ── PDF report download ───────────────────────────────
+                # Builds the medical report via the existing
+                # generate_pdf_report() and offers it for download. The
+                # report includes the patient info, the AI result +
+                # confidence, and the uploaded X-ray.
+                patient_info = {
+                    "nom": nom,
+                    "prenom": prenom,
+                    "age": age,
+                    "sexe": sexe,
+                    "telephone": telephone,
+                    "medecin": medecin,
+                    "date_examen": date_examen.strftime("%d/%m/%Y"),
+                    "notes": notes,
+                }
+                try:
+                    pdf_bytes = generate_pdf_report(
+                        patient_info=patient_info,
+                        resultat=result,
+                        confiance=float(conf),
+                        image_pil=image,
+                    )
+                    st.download_button(
+                        label="📄 Télécharger le rapport PDF",
+                        data=pdf_bytes,
+                        file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
+                        mime="application/pdf",
+                    )
+                except Exception as exc:
+                    st.warning(f"Impossible de générer le rapport PDF : {exc}")
+            else:
+                st.info(
+                    "Le rapport PDF n'est pas disponible tant que le patient "
+                    "n'est pas enregistré."
+                )
 
 # ═══════════════════════════════════════════════════════════════
 # PAGE 2
@@ -522,9 +563,14 @@ elif page == "📋 Historique Patients":
     if _page_flash:
         st.success(_page_flash)
 
-    patients = get_all_patients()
+    patients = _fetch_patients()
 
-    if not patients:
+    if patients is None:
+        # The error banner has already been rendered by _fetch_patients;
+        # skip the rest so a broken connection is not mistaken for an
+        # empty database.
+        pass
+    elif not patients:
         st.info("Aucun patient enregistré pour le moment.")
     else:
 
@@ -714,8 +760,21 @@ else:
 
     st.markdown("<h1>📊 Statistiques</h1>", unsafe_allow_html=True)
 
-    stats = get_stats()
-    patients = get_all_patients()
+    with st.spinner("Chargement des statistiques..."):
+        try:
+            stats = get_stats()
+        except DatabaseError as exc:
+            st.error(
+                "Impossible de charger les statistiques : "
+                f"{exc}. Vérifiez la connexion Internet et la configuration "
+                "Supabase (.env)."
+            )
+            st.stop()
+
+    patients = _fetch_patients()
+    if patients is None:
+        # Error banner already rendered by _fetch_patients.
+        st.stop()
 
     # ── Custom metric cards ────────────────────────────────────
     st.markdown('<div class="section-title">Vue d\'ensemble</div>', unsafe_allow_html=True)

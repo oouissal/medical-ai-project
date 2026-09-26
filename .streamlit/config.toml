@@ -1,0 +1,17 @@
+# ────────────────────────────────────────────────────────────────
+# Medical AI — Streamlit configuration
+# Pins the app to the LIGHT medical theme. Without this, Streamlit
+# inherits the OS/browser dark-mode preference, which makes the native
+# widgets (inputs, selectbox, date picker, file uploader...) render in
+# dark style while style.css paints the surrounding chrome in light
+# blue — the jarring "dark inputs on white cards" look.
+# A fixed brand identity for a clinical tool: the app never adapts to
+# the system theme. (A server restart is required after any change.)
+# ────────────────────────────────────────────────────────────────
+
+[theme]
+base = "light"
+primaryColor = "#1565c0"
+backgroundColor = "#f4f7fb"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1c2733"

@@ -2,6 +2,8 @@
    Medical AI — Streamlit UI Theme
    Cohesive medical palette: calm blues / whites, clear alerts.
    Loaded at startup via st.markdown(<style>...</style>).
+   Pairs with .streamlit/config.toml, which pins the app to the
+   light base theme so native widgets never follow OS dark mode.
    ============================================================ */
 
 /* ── Global ──────────────────────────────────────────────── */
@@ -83,16 +85,27 @@ div[data-testid="stForm"] {
     margin: auto;
 }
 
+/* ── Form submit button (Lancer l'analyse) ────────────────────
+   Two selectors cover the rendering across Streamlit versions:
+   the current stFormSubmitButton testid wrapper and the legacy
+   button[kind="formSubmit"] attribute. */
+[data-testid="stFormSubmitButton"] button,
 button[kind="formSubmit"] {
     width: 100%;
     padding: 14px !important;
     border-radius: 10px !important;
     background: linear-gradient(90deg, #1565c0, #42a5f5) !important;
-    color: white !important;
+    color: #ffffff !important;
     font-weight: bold !important;
     font-size: 16px !important;
     border: none !important;
     box-shadow: 0 2px 6px rgba(21, 101, 192, 0.3) !important;
+}
+
+[data-testid="stFormSubmitButton"] button:hover,
+button[kind="formSubmit"]:hover {
+    background: linear-gradient(90deg, #0d47a1, #1e88e5) !important;
+    box-shadow: 0 4px 10px rgba(21, 101, 192, 0.4) !important;
 }
 
 /* ── Section titles ──────────────────────────────────────── */
@@ -178,9 +191,109 @@ button[kind="formSubmit"] {
 .metric-card.metric-green  .metric-value { color: #2e7d32; }
 .metric-card.metric-purple .metric-value { color: #6a1b9a; }
 
-/* ── Inputs ──────────────────────────────────────────────── */
-input, textarea, .stSelectbox > div > div {
+/* ── Form widgets (light medical theme) ────────────────────────
+   .streamlit/config.toml pins the base theme to light, so native
+   widgets are light already; these rules enforce the brand palette
+   on top (and keep the look even if the config file is missing).
+   Scoped to [data-testid="stMain"] so the blue sidebar rules keep
+   their own styling. */
+
+/* Labels above fields: dark, bold-ish, readable */
+[data-testid="stMain"] label[data-testid="stWidgetLabel"] p {
+    color: #1a237e !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+}
+
+/* Inline labels (checkbox / radio in the main area) */
+[data-testid="stMain"] [data-testid="stCheckbox"] label span,
+[data-testid="stMain"] [data-testid="stRadio"] label span {
+    color: #1c2733 !important;
+    font-size: 14.5px !important;
+}
+
+/* Text / number / date inputs and textarea */
+[data-testid="stMain"] [data-testid="stTextInput"] input,
+[data-testid="stMain"] [data-testid="stNumberInput"] input,
+[data-testid="stMain"] [data-testid="stDateInput"] input,
+[data-testid="stMain"] [data-testid="stTextArea"] textarea {
+    background-color: #ffffff !important;
+    color: #1c2733 !important;
+    border: 1px solid #e3f2fd !important;
+    border-radius: 10px !important;
     font-size: 15px !important;
+    caret-color: #1565c0 !important;
+}
+
+[data-testid="stMain"] [data-testid="stTextInput"] input::placeholder,
+[data-testid="stMain"] [data-testid="stTextArea"] textarea::placeholder {
+    color: #90a4ae !important;
+}
+
+/* Focus state: blue border + soft glow */
+[data-testid="stMain"] [data-testid="stTextInput"] input:focus,
+[data-testid="stMain"] [data-testid="stNumberInput"] input:focus,
+[data-testid="stMain"] [data-testid="stDateInput"] input:focus,
+[data-testid="stMain"] [data-testid="stTextArea"] textarea:focus {
+    border-color: #1565c0 !important;
+    box-shadow: 0 0 0 3px rgba(21, 101, 192, 0.15) !important;
+    outline: none !important;
+}
+
+/* Selectbox control */
+[data-testid="stMain"] [data-testid="stSelectbox"] > div > div {
+    background-color: #ffffff !important;
+    color: #1c2733 !important;
+    border: 1px solid #e3f2fd !important;
+    border-radius: 10px !important;
+    font-size: 15px !important;
+}
+
+/* Selectbox dropdown (rendered in a portal) */
+[data-testid="stSelectbox"] [role="listbox"] {
+    background-color: #ffffff !important;
+}
+[data-testid="stSelectbox"] [role="option"] {
+    color: #1c2733 !important;
+}
+[data-testid="stSelectbox"] [role="option"]:hover {
+    background-color: #e3f2fd !important;
+}
+
+/* Number input +/- stepper buttons */
+[data-testid="stMain"] [data-testid="stNumberInput"] button {
+    background-color: #f4f7fb !important;
+    color: #1565c0 !important;
+    border: none !important;
+}
+[data-testid="stMain"] [data-testid="stNumberInput"] button:hover:not(:disabled) {
+    background-color: #e3f2fd !important;
+    color: #0d47a1 !important;
+}
+
+/* File uploader dropzone */
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+    background-color: #f8fbff !important;
+    border: 2px dashed #90caf9 !important;
+    border-radius: 12px !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] p {
+    color: #1565c0 !important;
+    font-size: 14px !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] small {
+    color: #5c6b7a !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button {
+    background-color: #e3f2fd !important;
+    color: #0d47a1 !important;
+    border-radius: 8px !important;
+}
+
+/* Expander headers (edit fiche / delete section) */
+[data-testid="stMain"] [data-testid="stExpander"] summary p {
+    color: #1a237e !important;
+    font-weight: 600;
 }
 
 /* ── Data table ──────────────────────────────────────────── */
