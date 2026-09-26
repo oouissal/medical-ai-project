@@ -1,5 +1,7 @@
 # Medical AI — Diagnostic de Pneumonie par Rayons X
 
+[![CI](https://github.com/oouissal/medical-ai-project/actions/workflows/ci.yml/badge.svg)](https://github.com/oouissal/medical-ai-project/actions/workflows/ci.yml)
+
 Application web d'aide au diagnostic médical qui détecte la **pneumonie** sur des radiographies thoraciques à l'aide d'un réseau de neurones convolutifs (DenseNet121 en transfer learning). L'outil affiche la prédiction, une **carte de chaleur Grad-CAM** expliquant les régions influençant la décision, enregistre le patient en base de données, et permet de **télécharger un rapport PDF**.
 
 > ⚠️ **Avertissement médical** : Ce projet est un outil **d'aide au diagnostic** à but éducatif. Il **ne remplace en aucun cas l'avis d'un professionnel de santé qualifié**. Toute décision médicale doit être validée par un médecin.
