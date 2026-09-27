@@ -1,4 +1,5 @@
 import html
+import io
 import streamlit as st
 import numpy as np
 from PIL import Image
@@ -10,8 +11,8 @@ from typing import Any
 
 import config
 from database import (DatabaseError, delete_patient, get_all_patients,
-                      get_patient_by_id, get_stats, init_db, save_patient,
-                      update_patient)
+                      get_patient_by_id, get_patient_image, get_stats,
+                      init_db, save_patient, update_patient)
 from pdf_generator import generate_pdf_report
 from gradcam import generate_gradcam
 
@@ -219,9 +220,10 @@ def render_patient_detail(patient_id: int) -> None:
     """Render one patient's full record, with an inline edit form.
 
     Reads the row through :func:`database.get_patient_by_id` and mirrors the
-    column order of :data:`database.PATIENT_COLUMNS`. The uploaded radiograph
-    is **not** persisted in the database (no such column exists), so the card
-    states that explicitly instead of showing a placeholder image.
+    column order of :data:`database.PATIENT_COLUMNS`. When ``image_path`` is
+    set, the radiograph is downloaded from the private Supabase Storage
+    bucket and displayed; for legacy rows without an image the card keeps
+    the honest notice instead of a placeholder.
 
     Every value coming from the database is HTML-escaped: patient names and
     notes are free text entered by the user, and the card is injected with
@@ -259,6 +261,7 @@ def render_patient_detail(patient_id: int) -> None:
     (
         pid, nom, prenom, age, sexe, telephone,
         medecin, date_examen, resultat, confiance, notes, created_at,
+        image_path,
     ) = patient
 
     try:
@@ -312,10 +315,24 @@ def render_patient_detail(patient_id: int) -> None:
         text=f"Confiance du modèle : {confidence:.2f}%",
     )
 
-    st.info(
-        "La radiographie n'est pas stockée en base de données : elle n'est "
-        "conservée que dans le rapport PDF généré au moment de l'analyse."
-    )
+    if image_path:
+        # The X-ray lives in the private Supabase Storage bucket.
+        image_data = get_patient_image(str(image_path))
+        if image_data is not None:
+            st.markdown('<div class="section-title">Radiographie</div>',
+                        unsafe_allow_html=True)
+            st.image(Image.open(io.BytesIO(image_data)), width="stretch",
+                     caption="Radiographie téléversée lors de l'analyse")
+        else:
+            st.info(
+                "La radiographie n'a pas pu être chargée depuis le stockage."
+            )
+    else:
+        # Legacy rows created before Storage support: honest notice kept.
+        st.info(
+            "La radiographie n'est pas stockée en base de données : elle n'est "
+            "conservée que dans le rapport PDF généré au moment de l'analyse."
+        )
 
     # ── Edition of the administrative fields ─────────────────────────────
     # Only telephone / medecin / notes are editable. The model's verdict
@@ -482,13 +499,21 @@ if page == "🩺 Nouvelle Analyse":
 
                 st.markdown('</div>', unsafe_allow_html=True)  # end result-container
 
+            # ── Prepare the X-ray for storage ──────────────────────────
+            # The upload is normalised to PNG (lossless): the stored
+            # radiograph is pixel-identical to what was analysed.
+            image_buffer = io.BytesIO()
+            image.save(image_buffer, format="PNG")
+            image_png = image_buffer.getvalue()
+
             # ── Persist the record ──────────────────────────────────────
             # The analysis result stays visible even when the database is
             # unreachable: the error is reported, not a traceback.
             try:
                 patient_id = save_patient(
                     nom, prenom, age, sexe, telephone, medecin,
-                    date_examen.strftime("%d/%m/%Y"), result, conf, notes
+                    date_examen.strftime("%d/%m/%Y"), result, conf, notes,
+                    image_bytes=image_png,
                 )
             except DatabaseError as exc:
                 patient_id = None
@@ -504,6 +529,19 @@ if page == "🩺 Nouvelle Analyse":
                 # Ephemeral confirmation in the top-right corner, next to
                 # the persistent banner above (a toast lasts a few seconds).
                 st.toast(f"Patient #{patient_id} enregistré", icon="✅")
+
+                # Storage is best effort: if the upload failed, the record
+                # is fine but the fiche will have no radiograph — say so.
+                try:
+                    saved_row = get_patient_by_id(patient_id)
+                except DatabaseError:
+                    saved_row = None
+                if (saved_row is not None and len(saved_row) > 12
+                        and not saved_row[12]):
+                    st.warning(
+                        "La radiographie n'a pas pu être stockée : le "
+                        "patient est enregistré sans image."
+                    )
 
                 # ── PDF report download ───────────────────────────────
                 # Builds the medical report via the existing
@@ -586,7 +624,9 @@ elif page == "📋 Historique Patients":
         columns = ["ID","Nom","Prénom","Âge","Sexe","Téléphone","Médecin",
                    "Date examen","Résultat","Confiance","Notes","Créé"]
 
-        df = pd.DataFrame(patients, columns=columns)
+        # image_path (13th column) is excluded from the table: only the
+        # fiche displays the stored radiograph.
+        df = pd.DataFrame([row[:12] for row in patients], columns=columns)
 
         # ── Per-column search ───────────────────────────────────
         st.markdown('<div class="section-title">Recherche</div>', unsafe_allow_html=True)
@@ -815,9 +855,11 @@ else:
     if patients:
         st.markdown('<div class="section-title">Répartition des résultats</div>',
                     unsafe_allow_html=True)
-        df = pd.DataFrame(patients, columns=["ID", "Nom", "Prénom", "Âge", "Sexe",
-                                             "Téléphone", "Médecin", "Date examen",
-                                             "Résultat", "Confiance", "Notes", "Créé"])
+        # image_path (13th column) excluded from statistics DataFrames.
+        df = pd.DataFrame([row[:12] for row in patients],
+                          columns=["ID", "Nom", "Prénom", "Âge", "Sexe",
+                                   "Téléphone", "Médecin", "Date examen",
+                                   "Résultat", "Confiance", "Notes", "Créé"])
         st.bar_chart(df["Résultat"].value_counts())
 
         # ── Time series: patients analysed per day/week ──────────

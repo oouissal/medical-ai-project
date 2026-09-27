@@ -31,10 +31,12 @@ def test_import_database() -> None:
     """database imports without credentials (client creation is lazy)."""
     import database
 
-    assert len(database.PATIENT_COLUMNS) == 12
+    # 12 legacy columns + image_path (Supabase Storage path).
+    assert len(database.PATIENT_COLUMNS) == 13
     assert database.EDITABLE_COLUMNS == ("telephone", "medecin", "notes")
     assert callable(database.save_patient)
     assert callable(database.get_all_patients)
+    assert callable(database.get_patient_image)
     assert callable(database.get_stats)
 
 

@@ -36,9 +36,9 @@ La pneumonie est une cause majeure de mortalité, en particulier chez les enfant
 1. Lancer l'application Streamlit (`streamlit run app.py`).
 2. Onglet **« Nouvelle Analyse »** : remplir les informations du patient (nom, prénom, âge, sexe, téléphone, médecin, date, notes) et téléverser une radiographie (JPG/PNG).
 3. Cliquer **« Lancer l'analyse »** : le modèle prédit **Pneumonie / Normal** avec un pourcentage de confiance, et affiche une **carte de chaleur Grad-CAM** superposée à la radiographie.
-4. Le patient est enregistré dans la base **Supabase (PostgreSQL)**.
+4. Le patient est enregistré dans la base **Supabase (PostgreSQL)** et la radiographie est téléversée dans le bucket Storage privé **`xrays`** (chemin mémorisé dans `image_path`).
 5. Un bouton **« Télécharger le rapport PDF »** génère un rapport médical complet (infos patient, résultat, confiance, image, recommandations, avertissement).
-6. Onglet **« Historique Patients »** : consulter, rechercher et supprimer les patients enregistrés.
+6. Onglet **« Historique Patients »** : consulter (avec la radiographie stockée affichée dans la fiche), rechercher et supprimer les patients enregistrés.
 7. Onglet **« Statistiques »** : voir les totaux (Total, Pneumonie, Normal, Taux) et un graphique de répartition.
 
 ---
@@ -80,7 +80,7 @@ medical-ai-project/
 |---|---|
 | `app.py` | **Point d'entrée** de l'application web Streamlit. Gère l'UI (3 pages), charge le modèle, exécute l'inférence, appelle Grad-CAM, enregistre en base, et propose le téléchargement PDF. |
 | `config.py` | Source unique de vérité pour les chemins (`MODEL_PATH`, dossiers dataset), les identifiants Supabase lus depuis l'environnement (`SUPABASE_URL`, `SUPABASE_KEY`) et les hyperparamètres (`IMG_SIZE=224`, `THRESHOLD=0.7`, `EPOCHS`, etc.). Évite les chemins codés en dur. |
-| `database.py` | Couche d'accès aux données **Supabase (PostgreSQL)** : `init_db`, `save_patient`, `get_all_patients`, `get_patient_by_id`, `get_stats`, `delete_patient`. Signatures identiques à l'ancienne version SQLite ; erreurs réseau/API remontées via `DatabaseError`. |
+| `database.py` | Couche d'accès aux données **Supabase (PostgreSQL + Storage)** : `init_db`, `save_patient` (avec téléversement de la radiographie dans le bucket privé `xrays`), `update_patient`, `get_all_patients`, `get_patient_by_id`, `get_patient_image`, `get_stats`, `delete_patient` (avec purge du dossier Storage). Signatures compatibles avec l'ancienne version SQLite ; erreurs réseau/API remontées via `DatabaseError`. |
 | `migrate_to_supabase.py` | **Script manuel optionnel** : recopie les patients de l'ancienne base SQLite locale (`patients.db`) vers Supabase. Aperçu hors-ligne par défaut, écriture réelle uniquement avec `--apply`. Idempotent (les `id` existants sont ignorés). |
 | `style.css` | Thème CSS de l'interface (palette médicale, cartes arrondies, bannières de résultat), chargé au démarrage par `app.py`. |
 | `pdf_generator.py` | Génère un rapport PDF médical (en-tête, infos patient, résultat, barre de confiance, image, notes, recommandations, avertissement). |
@@ -105,7 +105,9 @@ Utilisateur (upload radiographie)
         │
         ├──> gradcam.generate_gradcam(model, image) ──> carte de chaleur overlay
         │
-        ├──> database.save_patient(...)  ──> Supabase (PostgreSQL, table « patients »)
+        ├──> database.save_patient(..., image_bytes) ──> Supabase
+        │         ├──> table « patients » (PostgreSQL)
+        │         └──> bucket Storage privé « xrays » ({id}/{uuid}.png)
         │
         └──> pdf_generator.generate_pdf_report(...) ──> st.download_button (PDF)
 ```
@@ -180,7 +182,7 @@ pip install -r requirements.txt
 
 ## 🗄️ Base de données (Supabase)
 
-Les patients sont stockés dans une base **Supabase (PostgreSQL)**. L'ancienne base locale SQLite (`patients.db`) **n'est plus utilisée par l'application** : elle ne sert que de source au script de migration optionnel.
+Les patients sont stockés dans une base **Supabase (PostgreSQL)** et leurs radiographies dans un bucket **Supabase Storage privé** (`xrays`). L'ancienne base locale SQLite (`patients.db`) **n'est plus utilisée par l'application** : elle ne sert que de source au script de migration optionnel.
 
 ### 1. Créer le projet et la table
 
@@ -201,7 +203,12 @@ create table if not exists public.patients (
     resultat    text             not null check (resultat in ('Pneumonie', 'Normal')),
     confiance   double precision not null check (confiance >= 0 and confiance <= 100),
     notes       text,
-    created_at  timestamptz      not null default now()
+    created_at  timestamptz      not null default now(),
+
+    -- Chemin de la radiographie dans le bucket Storage privé « xrays »
+    -- (format : {patient_id}/{uuid}.png). NULL pour les lignes antérieures
+    -- au stockage des images.
+    image_path  text
 );
 
 create index if not exists patients_created_at_idx on public.patients (created_at desc);
@@ -236,6 +243,7 @@ SUPABASE_KEY=<clé service_role>
 ```
 
 - **Project URL** et **service_role key** : Supabase → **Project Settings → API**.
+- ⚠️ **Format de clé requis :** la clé « legacy » `service_role`, un long JWT commençant par `eyJ...` (section *Legacy API keys* du dashboard). Les nouvelles clés opaques `sb_secret_...` fonctionnent avec PostgREST mais **pas avec le Storage API** (aucun bucket visible).
 - `.env` est **gitignoré** : il ne doit **jamais** être commité. Le fichier `.env.example` (commité) contient le modèle à partager, avec des valeurs d'exemple.
 
 ### 3. (Optionnel) Migrer les données de l'ancienne base SQLite
@@ -249,6 +257,25 @@ python migrate_to_supabase.py --apply
 ```
 
 Le script conserve les `id` et `created_at` d'origine et **ignore les patients déjà présents** (relance sans doublon). Après migration, exécutez le `select setval(...)` qu'il affiche dans le SQL Editor, afin que la séquence d'auto-incrémentation reparte après le dernier `id`. Conservez `patients.db` comme sauvegarde locale (gitignoré).
+
+### 4. Bucket Storage privé (radiographies)
+
+1. Dashboard → **Storage** → **New bucket** → nom **`xrays`**, bouton *Public bucket* **désactivé** (privé).
+2. Aucune policy ne doit exister sur ce bucket : `anon` / `authenticated` sont alors totalement verrouillés, et seule la clé `service_role` (qui contourne la RLS) peut y lire/écrire — même posture de sécurité que la table `patients`.
+3. Vérification (idempotente : recrée le bucket s'il a disparu) :
+
+```sql
+insert into storage.buckets (id, name, public)
+values ('xrays', 'xrays', false)
+on conflict (id) do nothing;
+
+select id, name, public from storage.buckets where name = 'xrays';
+-- Attendu : une ligne, public = false.
+```
+
+> 📤 Au moment de l'analyse, `save_patient(..., image_bytes=...)` téléverse la radiographie (PNG, sans perte) sous `xrays/{patient_id}/{uuid}.png` et mémorise ce chemin dans `image_path`. La fiche patient la re-télécharge via `get_patient_image()` et l'affiche ; la suppression d'un patient purge aussi son dossier Storage. Les lignes historiques (`image_path` NULL) restent parfaitement fonctionnelles.
+>
+> 🔒 Le téléversement est *best effort* : s'il échoue, le dossier patient est quand même enregistré et l'interface le signale.
 
 ---
 

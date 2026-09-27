@@ -1,16 +1,20 @@
-"""Couche d'accès aux données — backend Supabase (PostgreSQL).
+"""Couche d'accès aux données — backend Supabase (PostgreSQL + Storage).
 
 Ce module remplace l'ancien stockage SQLite local (``patients.db``).
 Les signatures publiques sont **identiques** à la version SQLite, donc
 ``app.py`` n'a pas eu besoin de changer :
 
 - :func:`init_db`           — vérifie la connexion au backend ;
-- :func:`save_patient`      — insère un patient et renvoie son ``id`` (int) ;
+- :func:`save_patient`      — insère un patient et renvoie son ``id`` (int).
+  Optionnellement, ``image_bytes`` téléverse la radiographie (PNG) dans le
+  bucket Storage privé ``xrays`` et enregistre son chemin dans ``image_path`` ;
 - :func:`update_patient`    — modifie téléphone / médecin / notes d'un patient ;
-- :func:`get_all_patients`  — renvoie des tuples de 12 colonnes (id → created_at) ;
-- :func:`get_patient_by_id` — renvoie un tuple de 12 colonnes, ou ``None`` ;
+- :func:`get_all_patients`  — renvoie des tuples de 13 colonnes (id → image_path) ;
+- :func:`get_patient_by_id` — renvoie un tuple de 13 colonnes, ou ``None`` ;
+- :func:`get_patient_image` — télécharge la radiographie (octets PNG) ou ``None`` ;
 - :func:`get_stats`         — renvoie ``{"total", "pneumonie", "normal"}`` ;
-- :func:`delete_patient`    — supprime un patient, renvoie ``True`` si supprimé.
+- :func:`delete_patient`    — supprime un patient, renvoie ``True`` si supprimé
+  (et vide son dossier Storage, au mieux).
 
 Sécurité
 --------
@@ -18,12 +22,15 @@ Les identifiants Supabase sont lus exclusivement depuis les variables
 d'environnement (``.env`` local, jamais commité — voir ``.env.example``) :
 aucune clé n'est codée en dur. La table ``patients`` a la Row Level Security
 activée et cette couche se connecte avec la clé *service_role* (utilisation
-côté serveur uniquement, jamais exposée à un navigateur).
+côté serveur uniquement, jamais exposée à un navigateur). Le bucket Storage
+``xrays`` est **privé et sans aucune policy** : seules les clés qui
+contournent la RLS (service_role) peuvent y lire ou écrire.
 """
 
 from __future__ import annotations
 
 import sys
+import uuid
 from typing import Any
 
 import config
@@ -39,11 +46,13 @@ except ImportError as exc:  # pragma: no cover - dépendance manquante
 
 
 # Ordre des colonnes renvoyées par les lectures. ``app.py`` construit ses
-# DataFrames avec ``columns=[...]`` dans cet ordre exact : ne le changez pas
-# sans mettre à jour l'application en même temps.
+# DataFrames à partir des 12 premières colonnes (l'image est exclue des
+# tableaux) et lit ``image_path`` en dernier dans la fiche patient : ne le
+# changez pas sans mettre à jour l'application en même temps.
 PATIENT_COLUMNS: tuple[str, ...] = (
     "id", "nom", "prenom", "age", "sexe", "telephone",
     "medecin", "date_examen", "resultat", "confiance", "notes", "created_at",
+    "image_path",
 )
 
 # Colonnes administratives qu'un utilisateur peut corriger après l'analyse.
@@ -53,6 +62,10 @@ PATIENT_COLUMNS: tuple[str, ...] = (
 # requête qu'à partir de ces trois clés (garantie structurelle, et non simple
 # convention documentaire).
 EDITABLE_COLUMNS: tuple[str, ...] = ("telephone", "medecin", "notes")
+
+# Bucket Storage **privé** contenant les radiographies (créé depuis le
+# dashboard Supabase, sans aucune policy publique — voir le README).
+XRAY_BUCKET: str = "xrays"
 
 # Délai (en secondes) au-delà duquel un appel Supabase est abandonné.
 REQUEST_TIMEOUT: float = 15.0
@@ -126,10 +139,11 @@ def _execute(request: Any, action: str) -> Any:
 
 
 def _row_to_tuple(row: dict[str, Any]) -> tuple[Any, ...]:
-    """Convertit une ligne Supabase (dict JSON) en tuple de 12 colonnes.
+    """Convertit une ligne Supabase (dict JSON) en tuple de 13 colonnes.
 
     ``created_at`` est ramené au format « AAAA-MM-JJ HH:MM:SS » pour
     conserver exactement l'affichage de l'ancienne version SQLite.
+    ``image_path`` ferme le tuple (``None`` pour les lignes historiques).
     """
     values: list[Any] = []
     for column in PATIENT_COLUMNS:
@@ -159,6 +173,80 @@ def init_db() -> None:
     )
 
 
+def _storage_bucket() -> Any:
+    """Renvoie le proxy du bucket Storage privé ``xrays`` (client partagé)."""
+    return _get_client().storage.from_(XRAY_BUCKET)
+
+
+def _store_xray(patient_id: int, image_bytes: bytes) -> str | None:
+    """Téléverse la radiographie dans le bucket privé et renvoie son chemin.
+
+    Le fichier est stocké sous ``{patient_id}/{uuid}.png`` puis référencé
+    dans la colonne ``image_path`` de la table. L'opération est *best
+    effort* : si le téléversement ou l'écriture du chemin échoue, un
+    avertissement est écrit sur ``stderr`` et ``None`` est renvoyé — le
+    dossier patient, lui, est déjà enregistré et reste consultable.
+    """
+    path = f"{int(patient_id)}/{uuid.uuid4().hex}.png"
+    try:
+        _storage_bucket().upload(
+            path,
+            image_bytes,
+            {"content-type": "image/png"},
+        )
+    except Exception as exc:
+        print(
+            f"[database] Échec du téléversement de la radiographie du "
+            f"patient {patient_id} : {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        _execute(
+            _get_client()
+            .table(config.SUPABASE_TABLE)
+            .update({"image_path": path})
+            .eq("id", int(patient_id)),
+            "l'enregistrement du chemin de la radiographie",
+        )
+    except DatabaseError as exc:
+        print(
+            f"[database] Radiographie téléversée mais chemin non enregistré "
+            f"pour le patient {patient_id} : {exc}",
+            file=sys.stderr,
+        )
+        return None
+    return path
+
+
+def get_patient_image(image_path: str) -> bytes | None:
+    """Télécharge la radiographie du bucket Storage privé.
+
+    Parameters
+    ----------
+    image_path:
+        Chemin renvoyé par :func:`save_patient` (``{id}/{uuid}.png``).
+
+    Returns
+    -------
+    bytes or None
+        Les octets PNG de la radiographie, ou ``None`` si le chemin est
+        vide ou si le téléchargement échoue (avertissement sur ``stderr``).
+    """
+    if not image_path:
+        return None
+    try:
+        data = _storage_bucket().download(str(image_path))
+        return bytes(data)
+    except Exception as exc:
+        print(
+            f"[database] Impossible de télécharger la radiographie "
+            f"« {image_path} » : {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+
+
 def save_patient(
     nom: str,
     prenom: str,
@@ -170,11 +258,21 @@ def save_patient(
     resultat: str,
     confiance: float,
     notes: str = "",
+    image_bytes: bytes | None = None,
 ) -> int:
     """Insère un nouveau patient et renvoie l'``id`` généré par PostgreSQL.
 
     ``resultat`` doit être ``config.RESULT_PNEUMONIA`` ou
     ``config.RESULT_NORMAL`` (contrainte CHECK côté base de données).
+
+    Parameters
+    ----------
+    image_bytes:
+        Radiographie au format PNG (optionnelle). Si elle est fournie, elle
+        est téléversée dans le bucket privé ``xrays`` sous
+        ``{id}/{uuid}.png`` et son chemin est écrit dans ``image_path``.
+        Le téléversement est *best effort* : s'il échoue, le patient reste
+        enregistré sans image (voir :func:`_store_xray`).
     """
     payload: dict[str, Any] = {
         "nom": nom,
@@ -199,7 +297,11 @@ def save_patient(
         raise DatabaseError(
             "Supabase n'a renvoyé aucun identifiant après l'insertion du patient."
         )
-    return int(rows[0]["id"])
+    patient_id = int(rows[0]["id"])
+
+    if image_bytes is not None:
+        _store_xray(patient_id, image_bytes)
+    return patient_id
 
 
 def update_patient(
@@ -272,9 +374,10 @@ def update_patient(
 def get_all_patients() -> list[tuple[Any, ...]]:
     """Renvoie tous les patients, du plus récent au plus ancien.
 
-    Chaque ligne est un tuple de 12 colonnes dans l'ordre de
-    :data:`PATIENT_COLUMNS` — même contrat que l'ancienne version SQLite,
-    ce qui permet à ``app.py`` de construire son DataFrame tel quel.
+    Chaque ligne est un tuple de 13 colonnes dans l'ordre de
+    :data:`PATIENT_COLUMNS` — même contrat que l'ancienne version SQLite
+    pour les 12 premières colonnes, avec ``image_path`` en dernier
+    (``None`` pour les patients sans radiographie stockée).
     """
     response = _execute(
         _get_client()
@@ -340,13 +443,16 @@ def get_stats() -> dict[str, int]:
 
 
 def delete_patient(patient_id: int) -> bool:
-    """Supprime un patient.
+    """Supprime un patient (et, au mieux, ses radiographies Storage).
 
     Returns
     -------
     bool
         ``True`` si une ligne a été supprimée, ``False`` si aucun patient ne
         porte cet identifiant (même contrat que ``cursor.rowcount > 0``).
+
+    Le dossier Storage ``{patient_id}/`` est vidé en *best effort* : un échec
+    de nettoyage n'empêche jamais la suppression du dossier patient.
     """
     response = _execute(
         _get_client()
@@ -355,7 +461,41 @@ def delete_patient(patient_id: int) -> bool:
         .eq("id", int(patient_id)),
         f"la suppression du patient #{patient_id}",
     )
-    return bool(response.data)
+    removed = bool(response.data)
+    if removed:
+        _purge_xray_folder(int(patient_id))
+    return removed
+
+
+def _purge_xray_folder(patient_id: int) -> None:
+    """Supprime toutes les radiographies du patient (bucket ``xrays``).
+
+    Best effort : toute erreur est signalée sur ``stderr`` sans être
+    relancée — la donnée médicale essentielle (le dossier) est déjà
+    supprimée de la base.
+    """
+    try:
+        bucket = _storage_bucket()
+        objects = bucket.list(f"{patient_id}/")
+        prefix = f"{patient_id}/"
+        # storage-api returns object "name" as the basename in some
+        # versions and the full key in others: normalise both shapes so
+        # remove() always receives the full path.
+        paths = [
+            (str(obj["name"])
+             if str(obj["name"]).startswith(prefix)
+             else prefix + str(obj["name"]))
+            for obj in objects
+            if isinstance(obj, dict) and obj.get("name")
+        ]
+        if paths:
+            bucket.remove(paths)
+    except Exception as exc:
+        print(
+            f"[database] Nettoyage Storage incomplet pour le patient "
+            f"{patient_id} : {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":
