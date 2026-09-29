@@ -107,7 +107,7 @@ if not st.session_state.get("authenticated"):
                 st.error("Email et mot de passe requis.")
             else:
                 auth_failure: str | None = None
-                with st.spinner("Connexion..."):
+                with st.spinner("Connexion au compte..."):
                     try:
                         session_info = auth.sign_in(login_email, login_password)
                     except auth.AuthError as exc:
@@ -587,7 +587,7 @@ if page == "🩺 Nouvelle Analyse":
 
             with col_res:
 
-                with st.spinner("Analyse..."):
+                with st.spinner("Analyse de la radiographie en cours..."):
                     try:
                         img = image.resize((config.IMG_SIZE, config.IMG_SIZE))
                         img = np.array(img) / 255.0
@@ -891,90 +891,95 @@ elif page == "📋 Historique Patients":
         # (1) load the record, so the user sees *who* they are about to delete
         # (name, exam date, AI verdict), then (2) tick an explicit confirmation
         # checkbox that unlocks the destructive button.
-        with st.expander("🗑️ Supprimer un patient"):
-            st.caption(
-                "Suppression définitive : vérifiez d'abord la fiche, puis cochez "
-                "la case de confirmation pour déverrouiller le bouton."
-            )
-
-            del_left, del_right = st.columns([3, 1])
-            with del_left:
-                del_id = st.number_input(
-                    "ID du patient", min_value=1, step=1, key="delete_patient_id"
+        # Keyed container so CSS can give the delete expander its red
+        # identity without affecting the neutral expanders (edit form).
+        with st.container(key="delete_zone"):
+            with st.expander("🗑️ Supprimer un patient"):
+                st.caption(
+                    "Suppression définitive : vérifiez d'abord la fiche, puis cochez "
+                    "la case de confirmation pour déverrouiller le bouton."
                 )
-            with del_right:
-                st.write("")
-                if st.button("🔍 Vérifier", key="delete_load_button"):
-                    st.session_state["delete_preview_id"] = int(del_id)
 
-            # Step 1 — identify the record. The preview lives in session state
-            # so it survives the reruns triggered by the checkbox below.
-            preview_id = st.session_state.get("delete_preview_id")
-            if preview_id is None:
-                st.info("Saisissez un identifiant puis cliquez sur « 🔍 Vérifier ».")
-            else:
-                try:
-                    patient = get_patient_by_id(int(preview_id))
-                except DatabaseError as exc:
-                    st.error(f"Impossible de lire le patient #{preview_id} : {exc}")
-                    patient = None
+                del_left, del_right = st.columns([3, 1])
+                with del_left:
+                    del_id = st.number_input(
+                        "ID du patient", min_value=1, step=1, key="delete_patient_id"
+                    )
+                with del_right:
+                    st.write("")
+                    if st.button("🔍 Vérifier", key="delete_load_button"):
+                        st.session_state["delete_preview_id"] = int(del_id)
 
-                if patient is None:
-                    st.warning(f"Aucun patient ne porte l'identifiant #{preview_id}.")
+                # Step 1 — identify the record. The preview lives in session
+                # state so it survives the reruns triggered by the checkbox.
+                preview_id = st.session_state.get("delete_preview_id")
+                if preview_id is None:
+                    st.info("Saisissez un identifiant puis cliquez sur « 🔍 Vérifier ».")
                 else:
-                    (
-                        _pid, nom, prenom, _age, _sexe, _telephone,
-                        _medecin, date_examen, resultat, confiance, _notes, _created,
-                    ) = patient
+                    try:
+                        patient = get_patient_by_id(int(preview_id))
+                    except DatabaseError as exc:
+                        st.error(f"Impossible de lire le patient #{preview_id} : {exc}")
+                        patient = None
 
-                    # Single-line HTML block (a blank line would leak markup).
-                    st.markdown(
-                        '<div class="delete-preview">'
-                        '<div class="delete-preview-title">🗑️ Patient '
-                        f'#{int(preview_id)} — {html.escape(_fmt(prenom))} '
-                        f'{html.escape(_fmt(nom))}</div>'
-                        '<div class="delete-preview-meta">'
-                        f'Examen du {html.escape(_fmt(date_examen))} · '
-                        f'{html.escape(str(resultat))} — {float(confiance):.2f}%'
-                        '</div></div>',
-                        unsafe_allow_html=True,
-                    )
+                    if patient is None:
+                        st.warning(f"Aucun patient ne porte l'identifiant #{preview_id}.")
+                    else:
+                        (
+                            _pid, nom, prenom, _age, _sexe, _telephone,
+                            _medecin, date_examen, resultat, confiance, _notes, _created,
+                            _image_path,
+                        ) = patient
 
-                    # Step 2 — explicit gate: the destructive button stays
-                    # disabled until the checkbox is ticked.
-                    confirmed = st.checkbox(
-                        "Je confirme la suppression définitive de ce patient",
-                        key="delete_confirm_checkbox",
-                    )
-                    if st.button(
-                        "Supprimer définitivement",
-                        type="primary",
-                        disabled=not confirmed,
-                        key="delete_execute_button",
-                    ):
-                        try:
-                            removed = delete_patient(int(preview_id))
-                        except DatabaseError as exc:
-                            st.error(f"Erreur lors de la suppression : {exc}")
-                        else:
-                            if not removed:
-                                st.warning(
-                                    f"Aucune suppression : le patient "
-                                    f"#{int(preview_id)} n'existe plus."
-                                )
+                        # Single-line HTML block (a blank line would leak markup).
+                        st.markdown(
+                            '<div class="delete-preview">'
+                            '<div class="delete-preview-title">🗑️ Patient '
+                            f'#{int(preview_id)} — {html.escape(_fmt(prenom))} '
+                            f'{html.escape(_fmt(nom))}</div>'
+                            '<div class="delete-preview-meta">'
+                            f'Examen du {html.escape(_fmt(date_examen))} · '
+                            f'{html.escape(str(resultat))} — {float(confiance):.2f}%'
+                            '</div></div>',
+                            unsafe_allow_html=True,
+                        )
+
+                        # Step 2 — explicit gate: the destructive button stays
+                        # disabled until the checkbox is ticked.
+                        confirmed = st.checkbox(
+                            "Je confirme la suppression définitive de ce patient",
+                            key="delete_confirm_checkbox",
+                        )
+                        if st.button(
+                            "Supprimer définitivement",
+                            type="primary",
+                            disabled=not confirmed,
+                            key="delete_execute_button",
+                        ):
+                            try:
+                                removed = delete_patient(int(preview_id))
+                            except DatabaseError as exc:
+                                st.error(f"Erreur lors de la suppression : {exc}")
                             else:
-                                # Confirmation on the next run, fresh checkbox,
-                                # and close the fiche if it shows this patient.
-                                st.session_state[_PAGE_FLASH_KEY] = (
-                                    f"Patient #{int(preview_id)} "
-                                    f"({_fmt(prenom)} {_fmt(nom)}) supprimé."
-                                )
-                                st.session_state["delete_preview_id"] = None
-                                st.session_state[_CLEAR_DELETE_FORM_KEY] = True
-                                if st.session_state.get("detail_patient_id") == int(preview_id):
-                                    st.session_state["detail_patient_id"] = None
-                                    st.session_state["_clear_history_selection"] = True
-                                st.rerun()
+                                if not removed:
+                                    st.warning(
+                                        f"Aucune suppression : le patient "
+                                        f"#{int(preview_id)} n'existe plus."
+                                    )
+                                else:
+                                    # Confirmation on the next run, fresh
+                                    # checkbox, and close the fiche if it
+                                    # shows this patient.
+                                    st.session_state[_PAGE_FLASH_KEY] = (
+                                        f"Patient #{int(preview_id)} "
+                                        f"({_fmt(prenom)} {_fmt(nom)}) supprimé."
+                                    )
+                                    st.session_state["delete_preview_id"] = None
+                                    st.session_state[_CLEAR_DELETE_FORM_KEY] = True
+                                    if st.session_state.get("detail_patient_id") == int(preview_id):
+                                        st.session_state["detail_patient_id"] = None
+                                        st.session_state["_clear_history_selection"] = True
+                                    st.rerun()
 
 # ═══════════════════════════════════════════════════════════════
 # PAGE 3
@@ -1109,3 +1114,12 @@ else:
                          x_label="Tranche d'âge", y_label="Patients")
     else:
         st.info("Aucun patient enregistré : aucune statistique à afficher.")
+
+# ── Footer (rendered on every authenticated page, below all branches) ──
+st.markdown(
+    '<div class="app-footer">'
+    f"Medical AI · v{config.APP_VERSION} · Aide au diagnostic "
+    "pulmonaire (DenseNet121) — ne remplace pas un avis médical."
+    "</div>",
+    unsafe_allow_html=True,
+)

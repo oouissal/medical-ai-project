@@ -32,6 +32,9 @@ BASE_DIR: Path = Path(__file__).resolve().parent
 if load_dotenv is not None:
     load_dotenv(dotenv_path=BASE_DIR / ".env")
 
+# ── Application metadata ─────────────────────────────────────────────────────
+APP_VERSION: str = "1.0.0"
+
 # ── Model artifacts ─────────────────────────────────────────────────────────
 # Default trained model used by the Streamlit app for inference.
 MODEL_PATH: Path = BASE_DIR / "model" / "chest_xray_model.keras"

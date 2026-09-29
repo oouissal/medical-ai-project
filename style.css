@@ -197,20 +197,6 @@ button[kind="formSubmit"]:hover {
     box-shadow: 0 2px 8px rgba(106, 27, 154, 0.15);
 }
 
-/* ── Result container (groups result + Grad-CAM + download) */
-.result-container {
-    background: #ffffff;
-    border: 2px solid #e3f2fd;
-    border-radius: 16px;
-    padding: 24px;
-    margin: 16px 0;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.07);
-}
-
-.result-container .section-title {
-    margin-top: 20px;
-}
-
 /* ── Metric cards (Statistiques) ─────────────────────────── */
 .metric-card {
     background: #ffffff;
@@ -379,9 +365,16 @@ button[kind="formSubmit"]:hover {
     box-shadow: 0 4px 10px rgba(46, 125, 50, 0.4) !important;
 }
 
-/* ── Expander (delete section) ────────────────────────────── */
+/* ── Expanders ────────────────────────────────────────────── */
+/* Neutral for most expanders (edit form...) */
 .streamlit-expander {
     border-radius: 12px !important;
+    border: 1px solid #e3f2fd !important;
+}
+
+/* The delete expander keeps its red safety identity, scoped through the
+   keyed container wrapping it (st.container(key="delete_zone")). */
+.st-key-delete_zone .streamlit-expander {
     border: 1px solid #ffcdd2 !important;
 }
 
@@ -491,9 +484,6 @@ button[kind="formSubmit"]:hover {
     }
     .form-card {
         padding: 16px !important;
-    }
-    .result-container {
-        padding: 16px;
     }
     .result-pneumonia,
     .result-normal {
@@ -605,5 +595,44 @@ section[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] button:h
 [data-testid="stMainBlockContainer"],
 [data-testid="stMain"] > div {
     animation: fadeInUp 0.25s ease-out;
+}
+
+
+/* ── Branded spinner (Phase 18) ────────────────────────────── */
+/* Replace the default circle with a pulsing lungs emoji in brand blue. */
+[data-testid="stSpinner"] svg {
+    display: none;
+}
+[data-testid="stSpinner"]::before {
+    content: "🫁";
+    display: inline-block;
+    margin-right: 8px;
+    font-size: 20px;
+    animation: lungsPulse 1.2s ease-in-out infinite;
+}
+[data-testid="stSpinner"] {
+    color: #1565c0;
+    font-weight: 600;
+}
+@keyframes lungsPulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.92); }
+    50%      { opacity: 1;    transform: scale(1.06); }
+}
+
+/* ── Tabs (result / heatmap) ───────────────────────────────── */
+[data-testid="stTabs"] button p {
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    color: #1a237e !important;
+}
+
+/* ── Footer (Phase 18) ─────────────────────────────────────── */
+.app-footer {
+    text-align: center;
+    color: #90a4ae;
+    font-size: 12px;
+    padding: 26px 0 12px 0;
+    margin-top: 28px;
+    border-top: 1px solid #e3f2fd;
 }
 
