@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import config
+import auth
 from database import (DatabaseError, delete_patient, get_all_patients,
                       get_patient_by_id, get_patient_image, get_stats,
                       init_db, save_patient, update_patient)
@@ -66,6 +67,64 @@ _css_path = Path(__file__).parent / "style.css"
 _css = _load_css(_css_path)
 if _css:
     st.markdown(f"<style>{_css}</style>", unsafe_allow_html=True)
+
+# ── LOGIN GATE (Phase 16) ─────────────────────────────────────────────
+# Clinical UI is private: without an authenticated session ONLY the login
+# form renders — no sidebar, no pages, no model loading, no DB calls.
+# The session lives in st.session_state: it survives Streamlit reruns
+# but NOT a full browser reload (documented limitation, see README).
+if not st.session_state.get("authenticated"):
+    # After a successful sign-in, the password widget state is cleared on
+    # the next run (see the _clear_login_password flag below): Streamlit
+    # stores every widget's current value in session_state, so without
+    # this the typed password would linger there. Widget state can only be
+    # written BEFORE the widget is instantiated — hence the deferred flag.
+    if st.session_state.pop("_clear_login_password", False):
+        st.session_state["login_password"] = ""
+
+    st.markdown(
+        "<h1 style='text-align:center;'>🫁 Diagnostic Médical IA</h1>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "<p style='text-align:center;color:#5c6b7a;margin-top:-10px;'>"
+        "Radiographie pulmonaire — accès réservé</p>",
+        unsafe_allow_html=True,
+    )
+
+    with st.form("login_form"):
+        login_email = st.text_input("Email")
+        login_password = st.text_input(
+            "Mot de passe", type="password", key="login_password"
+        )
+        login_submitted = st.form_submit_button("Se connecter")
+
+    if login_submitted:
+        if not login_email or not login_password:
+            st.error("Email et mot de passe requis.")
+        else:
+            auth_failure: str | None = None
+            with st.spinner("Connexion..."):
+                try:
+                    session_info = auth.sign_in(login_email, login_password)
+                except auth.AuthError as exc:
+                    # Configuration/manque réseau : message distinct des
+                    # mauvais identifiants.
+                    auth_failure = str(exc)
+                    session_info = None
+            if auth_failure is not None:
+                st.error(auth_failure)
+            elif session_info is not None:
+                # Only the resulting session is kept — never the password.
+                st.session_state["authenticated"] = True
+                st.session_state["user_email"] = session_info["user_email"]
+                st.session_state["auth_token"] = session_info["access_token"]
+                # Erase the password widget's value on the next run.
+                st.session_state["_clear_login_password"] = True
+                st.rerun()
+            else:
+                st.error("Email ou mot de passe incorrect.")
+    st.stop()
 
 # ── INIT ───────────────────────────────────────────────────────────────
 # init_db() vérifie la connexion au backend Supabase. Si la configuration
@@ -424,6 +483,19 @@ st.sidebar.markdown("""
     <div class="logo-subtitle">Radiographie Pulmonaire</div>
 </div>
 """, unsafe_allow_html=True)
+
+st.sidebar.markdown(
+    f"<div style='color:#90caf9;font-size:13px;margin:4px 0 8px 0;'>"
+    f"Connecté : <b>{html.escape(st.session_state.get('user_email', '—'))}</b>"
+    f"</div>",
+    unsafe_allow_html=True,
+)
+if st.sidebar.button("🚪 Se déconnecter", key="logout_button"):
+    auth.sign_out()
+    st.session_state.pop("authenticated", None)
+    st.session_state.pop("user_email", None)
+    st.session_state.pop("auth_token", None)
+    st.rerun()
 
 page = st.sidebar.radio(
     "Navigation",

@@ -15,6 +15,7 @@ Application web d'aide au diagnostic médical qui détecte la **pneumonie** sur 
 - [Dataset](#-dataset)
 - [Installation](#-installation)
 - [Base de données (Supabase)](#-base-de-données-supabase)
+- [Authentification](#-authentification)
 - [Utilisation](#-utilisation)
 - [Carte du modèle (Model Card)](#-carte-du-modèle-model-card)
 - [Avertissement médical](#-avertissement-médical)
@@ -292,6 +293,31 @@ select id, name, public from storage.buckets where name = 'xrays';
 > 📤 Au moment de l'analyse, `save_patient(..., image_bytes=...)` téléverse la radiographie (PNG, sans perte) sous `xrays/{patient_id}/{uuid}.png` et mémorise ce chemin dans `image_path`. La fiche patient la re-télécharge via `get_patient_image()` et l'affiche ; la suppression d'un patient purge aussi son dossier Storage. Les lignes historiques (`image_path` NULL) restent parfaitement fonctionnelles.
 >
 > 🔒 Le téléversement est *best effort* : s'il échoue, le dossier patient est quand même enregistré et l'interface le signale.
+
+---
+
+## 🔐 Authentification
+
+L'interface clinique est privée : elle s'ouvre sur un **écran de connexion** (email + mot de passe) et rien d'autre ne s'affiche avant une session valide.
+
+### Fonctionnement
+
+1. Les comptes sont créés **manuellement** dans le dashboard Supabase (**Authentication → Users → Add user**). L'inscription publique est **désactivée** (Authentication → Providers → Email → *Allow new users to sign up* = off) : c'est un outil clinique privé avec un petit nombre d'utilisateurs.
+2. `auth.py` appelle `sign_in_with_password` avec un **client dédié utilisant la clé publishable (anon)** — jamais la clé `service_role`. Le mot de passe n'est jamais stocké : seule la session (email + jeton) est conservée dans `st.session_state`.
+3. Le bouton **« 🚪 Se déconnecter »** (sidebar) efface la session et appelle `sign_out`.
+
+### Limitation honnête (documentée, pas sur-ingéniérée)
+
+La session vit dans `st.session_state` : elle survit aux **reruns** Streamlit (changement de page, soumission de formulaire…) mais **pas à un rechargement complet du navigateur** (F5) — il faut alors se reconnecter. Pour un projet portfolio, pas de cookies persistants ; un vrai déploiement utiliserait la persistance de session native de Supabase (localStorage côté client).
+
+### Ce que cette couche protège — et ne protège pas
+
+| Couche | Rôle |
+|---|---|
+| **Login UI (Phase 16)** | Empêche un visiteur non authentifié de **voir/ouvrir l'interface** et d'utiliser le modèle. |
+| **RLS + bucket Storage privé (Phases 10/14)** | La vraie sécurité des **données** : la table `patients` et le bucket `xrays` restent inaccessibles à toute clé autre que `service_role`, qu'un attaquant passe ou non le login. |
+
+Autrement dit : le login protège l'usage, pas les données — les données étaient déjà protégées par RLS. Ajouter/retirer des utilisateurs se fait uniquement via le dashboard (**Authentication → Users**).
 
 ---
 

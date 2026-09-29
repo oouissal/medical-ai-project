@@ -47,6 +47,14 @@ def test_import_pdf_generator() -> None:
     assert callable(generate_pdf_report)
 
 
+def test_import_auth() -> None:
+    """auth imports without credentials (client creation is lazy)."""
+    import auth
+
+    assert callable(auth.sign_in)
+    assert callable(auth.sign_out)
+
+
 def test_import_gradcam() -> None:
     """gradcam imports without the model file (all heavy work is lazy)."""
     import gradcam

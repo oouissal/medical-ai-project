@@ -42,6 +42,11 @@ MODEL_PATH: Path = BASE_DIR / "model" / "chest_xray_model.keras"
 # is enabled on the table: connect with the service_role / secret key.
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
+# Publishable (anon) key — used ONLY by the Auth client (auth.py), because
+# sign_in_with_password is a client-side Supabase Auth operation. The anon
+# key is public by design (not a secret), but it never touches patient data:
+# RLS has no policies, so it is locked out of everything server-side.
+SUPABASE_ANON_KEY: str = os.getenv("SUPABASE_ANON_KEY", "").strip()
 SUPABASE_TABLE: str = "patients"
 
 # Values that obviously mean "not filled in yet" (copied from .env.example).
