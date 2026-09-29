@@ -82,48 +82,53 @@ if not st.session_state.get("authenticated"):
     if st.session_state.pop("_clear_login_password", False):
         st.session_state["login_password"] = ""
 
+    # ── Branded login screen (Phase 18) ─────────────────────────
+    st.markdown('<div class="login-screen">', unsafe_allow_html=True)
     st.markdown(
-        "<h1 style='text-align:center;'>🫁 Diagnostic Médical IA</h1>",
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        "<p style='text-align:center;color:#5c6b7a;margin-top:-10px;'>"
-        "Radiographie pulmonaire — accès réservé</p>",
+        '<div class="login-logo">'
+        '<span class="login-icon">🫁</span>'
+        '<div class="login-title">Diagnostic Médical IA</div>'
+        '<div class="login-subtitle">Radiographie pulmonaire — accès réservé</div>'
+        "</div>",
         unsafe_allow_html=True,
     )
 
-    with st.form("login_form"):
-        login_email = st.text_input("Email")
-        login_password = st.text_input(
-            "Mot de passe", type="password", key="login_password"
-        )
-        login_submitted = st.form_submit_button("Se connecter")
+    left, center, right = st.columns([1, 2, 1])
+    with center:
+        with st.form("login_form"):
+            login_email = st.text_input("Email")
+            login_password = st.text_input(
+                "Mot de passe", type="password", key="login_password"
+            )
+            login_submitted = st.form_submit_button("Se connecter")
 
-    if login_submitted:
-        if not login_email or not login_password:
-            st.error("Email et mot de passe requis.")
-        else:
-            auth_failure: str | None = None
-            with st.spinner("Connexion..."):
-                try:
-                    session_info = auth.sign_in(login_email, login_password)
-                except auth.AuthError as exc:
-                    # Configuration/manque réseau : message distinct des
-                    # mauvais identifiants.
-                    auth_failure = str(exc)
-                    session_info = None
-            if auth_failure is not None:
-                st.error(auth_failure)
-            elif session_info is not None:
-                # Only the resulting session is kept — never the password.
-                st.session_state["authenticated"] = True
-                st.session_state["user_email"] = session_info["user_email"]
-                st.session_state["auth_token"] = session_info["access_token"]
-                # Erase the password widget's value on the next run.
-                st.session_state["_clear_login_password"] = True
-                st.rerun()
+        if login_submitted:
+            if not login_email or not login_password:
+                st.error("Email et mot de passe requis.")
             else:
-                st.error("Email ou mot de passe incorrect.")
+                auth_failure: str | None = None
+                with st.spinner("Connexion..."):
+                    try:
+                        session_info = auth.sign_in(login_email, login_password)
+                    except auth.AuthError as exc:
+                        # Configuration/manque réseau : message distinct des
+                        # mauvais identifiants.
+                        auth_failure = str(exc)
+                        session_info = None
+                if auth_failure is not None:
+                    st.error(auth_failure)
+                elif session_info is not None:
+                    # Only the resulting session is kept — never the password.
+                    st.session_state["authenticated"] = True
+                    st.session_state["user_email"] = session_info["user_email"]
+                    st.session_state["auth_token"] = session_info["access_token"]
+                    # Erase the password widget's value on the next run.
+                    st.session_state["_clear_login_password"] = True
+                    st.rerun()
+                else:
+                    st.error("Email ou mot de passe incorrect.")
+
+    st.markdown("</div>", unsafe_allow_html=True)  # end login-screen
     st.stop()
 
 # ── INIT ───────────────────────────────────────────────────────────────
@@ -626,31 +631,37 @@ if page == "🩺 Nouvelle Analyse":
                         st.error(f"Erreur lors de l'analyse : {exc}")
                         st.stop()
 
-                # ── Group result + Grad-CAM in a bordered container ──────
-                st.markdown('<div class="result-container">', unsafe_allow_html=True)
+                # ── Result + Grad-CAM in tabs (Phase 18, option A) ──────
+                # The verdict and the PDF button live together in the
+                # first tab; explainability becomes an opt-in second tab.
+                tab_result, tab_heatmap = st.tabs(
+                    ["📊 Résultat", "🔥 Carte de chaleur"]
+                )
+                with tab_result:
+                    if detailed_mode and result == config.RESULT_BACTERIA:
+                        st.markdown(f"<div class='result-bacteria'>🦠 Bactérienne — {conf:.2f}%</div>",
+                                    unsafe_allow_html=True)
+                    elif detailed_mode and result == config.RESULT_VIRUS:
+                        st.markdown(f"<div class='result-virus'>🧬 Virale — {conf:.2f}%</div>",
+                                    unsafe_allow_html=True)
+                    elif is_pneu:
+                        st.markdown(f"<div class='result-pneumonia'>⚠️ Pneumonie — {conf:.2f}%</div>",
+                                    unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"<div class='result-normal'>✅ Normal — {conf:.2f}%</div>",
+                                    unsafe_allow_html=True)
 
-                if detailed_mode and result == config.RESULT_BACTERIA:
-                    st.markdown(f"<div class='result-bacteria'>🦠 Bactérienne — {conf:.2f}%</div>",
-                                unsafe_allow_html=True)
-                elif detailed_mode and result == config.RESULT_VIRUS:
-                    st.markdown(f"<div class='result-virus'>🧬 Virale — {conf:.2f}%</div>",
-                                unsafe_allow_html=True)
-                elif is_pneu:
-                    st.markdown(f"<div class='result-pneumonia'>⚠️ Pneumonie — {conf:.2f}%</div>",
-                                unsafe_allow_html=True)
-                else:
-                    st.markdown(f"<div class='result-normal'>✅ Normal — {conf:.2f}%</div>",
-                                unsafe_allow_html=True)
-
-                # Explainability: heatmap of the regions that influenced the
-                # prediction. Shown only if Grad-CAM produced an overlay.
-                if gradcam_overlay is not None:
-                    st.markdown("<div class='section-title'>Carte de chaleur (Grad-CAM)</div>",
-                                unsafe_allow_html=True)
-                    st.image(gradcam_overlay, width="stretch",
-                             caption="Régions influençant la prédiction (rouge = forte contribution)")
-
-                st.markdown('</div>', unsafe_allow_html=True)  # end result-container
+                with tab_heatmap:
+                    # Explainability: heatmap of the regions that influenced
+                    # the prediction (only if Grad-CAM produced an overlay).
+                    if gradcam_overlay is not None:
+                        st.image(gradcam_overlay, width="stretch",
+                                 caption="Régions influençant la prédiction "
+                                         "(rouge = forte contribution)")
+                    else:
+                        st.info(
+                            "Carte de chaleur indisponible pour cette analyse."
+                        )
 
             # ── Prepare the X-ray for storage ──────────────────────────
             # The upload is normalised to PNG (lossless): the stored
@@ -719,12 +730,15 @@ if page == "🩺 Nouvelle Analyse":
                         image_pil=image,
                     )
                     st.toast("Rapport PDF généré", icon="📄")
-                    st.download_button(
-                        label="📄 Télécharger le rapport PDF",
-                        data=pdf_bytes,
-                        file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
-                        mime="application/pdf",
-                    )
+                    # Append the download button inside the first tab
+                    # (re-entering the tab context appends into it).
+                    with tab_result:
+                        st.download_button(
+                            label="📄 Télécharger le rapport PDF",
+                            data=pdf_bytes,
+                            file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
+                            mime="application/pdf",
+                        )
                 except Exception as exc:
                     st.warning(f"Impossible de générer le rapport PDF : {exc}")
             else:
