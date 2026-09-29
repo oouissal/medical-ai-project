@@ -29,7 +29,10 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     Génère un rapport PDF médical complet.
 
     patient_info: dict avec clés → nom, prenom, age, sexe, telephone, medecin, date_examen, notes
-    resultat: config.RESULT_PNEUMONIA ("Pneumonie") ou config.RESULT_NORMAL ("Normal")
+    resultat: l'un des libellés de config — RESULT_PNEUMONIA (« Pneumonie »),
+    RESULT_BACTERIA (« Bactérienne »), RESULT_VIRUS (« Virale ») ou
+    RESULT_NORMAL (« Normal »). Les libellés Bactérienne/Virale proviennent
+    de la convention de nommage du dataset Kaggle (limitation connue).
     confiance: float 0-100
     image_pil: objet PIL.Image optionnel
     """
@@ -120,10 +123,19 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     # ── Résultat ─────────────────────────────────────────────────────────────
     story.append(Paragraph("🔬 Résultat de l'Analyse", section_style))
 
-    is_pneumonia = resultat.strip().lower() == config.RESULT_PNEUMONIA.lower()
+    normalized = resultat.strip().lower()
+    is_pneumonia = normalized in {
+        config.RESULT_PNEUMONIA.lower(),
+        config.RESULT_BACTERIA.lower(),
+        config.RESULT_VIRUS.lower(),
+    }
     res_bg    = ROUGE_CLAIR if is_pneumonia else VERT_CLAIR
     res_color = ROUGE       if is_pneumonia else VERT
-    icone     = "⚠️ PNEUMONIE DÉTECTÉE" if is_pneumonia else "✅ NORMAL — Aucune pneumonie détectée"
+    # « Pneumonie », « Bactérienne » et « Virale » sont toutes féminines :
+    # l'accord est donc correct pour les trois libellés.
+    icone = (f"⚠️ {resultat.upper()} DÉTECTÉE"
+             if is_pneumonia
+             else "✅ NORMAL — Aucune pneumonie détectée")
 
     res_style = ParagraphStyle(
         "res", fontSize=14, textColor=res_color,

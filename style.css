@@ -143,6 +143,31 @@ button[kind="formSubmit"]:hover {
     box-shadow: 0 2px 8px rgba(46, 125, 50, 0.15);
 }
 
+/* Detailed-mode banners (experimental 3-class results) */
+.result-bacteria {
+    background: linear-gradient(135deg, #fff3e0, #ffe0b2);
+    border: 2px solid #e65100;
+    border-radius: 12px;
+    padding: 22px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 700;
+    color: #bf360c;
+    box-shadow: 0 2px 8px rgba(230, 81, 0, 0.15);
+}
+
+.result-virus {
+    background: linear-gradient(135deg, #f3e5f5, #e1bee7);
+    border: 2px solid #6a1b9a;
+    border-radius: 12px;
+    padding: 22px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 700;
+    color: #4a148c;
+    box-shadow: 0 2px 8px rgba(106, 27, 154, 0.15);
+}
+
 /* ── Result container (groups result + Grad-CAM + download) */
 .result-container {
     background: #ffffff;
@@ -190,6 +215,8 @@ button[kind="formSubmit"]:hover {
 .metric-card.metric-red    .metric-value { color: #c62828; }
 .metric-card.metric-green  .metric-value { color: #2e7d32; }
 .metric-card.metric-purple .metric-value { color: #6a1b9a; }
+.metric-card.metric-amber  .metric-value { color: #e65100; }
+.metric-card.metric-violet .metric-value { color: #8e24aa; }
 
 /* ── Form widgets (light medical theme) ────────────────────────
    .streamlit/config.toml pins the base theme to light, so native
@@ -363,6 +390,18 @@ button[kind="formSubmit"]:hover {
     background: #e8f5e9;
     color: #1b5e20;
     border-color: #2e7d32;
+}
+
+.detail-badge.badge-bacteria {
+    background: #fff3e0;
+    color: #bf360c;
+    border-color: #e65100;
+}
+
+.detail-badge.badge-virus {
+    background: #f3e5f5;
+    color: #4a148c;
+    border-color: #6a1b9a;
 }
 
 .detail-card {

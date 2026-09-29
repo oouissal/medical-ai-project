@@ -51,17 +51,22 @@ def make_gradcam_heatmap(
     model: tf.keras.Model,
     img_array: np.ndarray,
     target_layer_name: str = DEFAULT_TARGET_LAYER,
+    class_index: Optional[int] = None,
 ) -> np.ndarray:
     """Compute a Grad-CAM heatmap for a single preprocessed image.
 
     Parameters
     ----------
     model:
-        The trained Keras model (DenseNet121 + head).
+        The trained Keras model (DenseNet121 + head, binary or 3-class).
     img_array:
         Preprocessed input of shape ``(1, H, W, 3)`` (rescaled to 0-1).
     target_layer_name:
         Name of the layer whose feature map is used for the heatmap.
+    class_index:
+        Which output class to explain. ``None`` (default) explains the
+        sigmoid score for single-output models and the **argmax** class
+        for multi-class models (batch size 1 assumed).
 
     Returns
     -------
@@ -82,10 +87,18 @@ def make_gradcam_heatmap(
     with warnings.catch_warnings(), tf.GradientTape() as tape:
         warnings.filterwarnings("ignore", message=".*structure of.*inputs.*")
         conv_outputs, predictions = grad_model(img_array, training=False)
-        # For a sigmoid binary output, the class score is the prediction itself
-        # (probability of PNEUMONIA); used for both classes so the heatmap
-        # always highlights the influential regions regardless of the label.
-        score = predictions[:, 0]
+        if class_index is not None:
+            # Explain a specific output class (3-class mode).
+            score = predictions[:, int(class_index)]
+        elif predictions.shape[-1] == 1:
+            # Binary sigmoid: the score is the PNEUMONIA probability; used
+            # for both classes so the heatmap always highlights the
+            # influential regions regardless of the label.
+            score = predictions[:, 0]
+        else:
+            # Multi-class: explain the predicted (argmax) class.
+            predicted = tf.argmax(predictions, axis=-1)[0]
+            score = predictions[:, predicted]
 
     grads = tape.gradient(score, conv_outputs)               # (1, Hf, Wf, C)
     pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))     # (C,)
@@ -130,6 +143,7 @@ def generate_gradcam(
     model: tf.keras.Model,
     image: Image.Image,
     img_size: int = config.IMG_SIZE,
+    class_index: Optional[int] = None,
 ) -> Optional[Image.Image]:
     """End-to-end Grad-CAM for a Streamlit upload.
 
@@ -137,11 +151,17 @@ def generate_gradcam(
     (resize to ``img_size`` / 255), computes the heatmap, and returns the
     overlay PIL image. Returns ``None`` if anything fails so the caller can
     degrade gracefully without crashing the app.
+
+    Parameters
+    ----------
+    class_index:
+        Output class to explain; ``None`` uses the model's own default
+        (sigmoid score for binary, argmax for multi-class).
     """
     try:
         arr = np.array(image.resize((img_size, img_size)).convert("RGB")) / 255.0
         arr = np.expand_dims(arr, axis=0)
-        heatmap = make_gradcam_heatmap(model, arr)
+        heatmap = make_gradcam_heatmap(model, arr, class_index=class_index)
         return overlay_heatmap(image, heatmap)
     except Exception:
         # Explainability is a nice-to-have; never break the app because of it.

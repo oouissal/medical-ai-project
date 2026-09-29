@@ -15,6 +15,8 @@ from database import (DatabaseError, delete_patient, get_all_patients,
                       init_db, save_patient, update_patient)
 from pdf_generator import generate_pdf_report
 from gradcam import generate_gradcam
+# 3-class pipeline (Phase 15): class order of the detailed model.
+from train_v3 import CLASSES as V3_CLASSES
 
 # ── CONFIG ─────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -98,6 +100,27 @@ def load_model() -> tf.keras.Model:
         raise RuntimeError(
             f"Impossible de charger le modèle depuis {config.MODEL_PATH} : {exc}"
         ) from exc
+
+
+@st.cache_resource
+def load_model_v3() -> tf.keras.Model | None:
+    """Load and cache the experimental 3-class model (Phase 15).
+
+    Returns ``None`` when the v3 model file is absent (the user may not
+    have run the Colab training yet): the detailed mode then degrades to
+    a clear error instead of crashing. The cache means adding the file
+    requires an app restart.
+    """
+    path = config.MODEL_V3_PATH
+    if not path.exists():
+        return None
+    try:
+        return tf.keras.models.load_model(str(path))
+    except Exception as exc:  # pragma: no cover - surfaced to the UI
+        st.error(
+            f"Impossible de charger le modèle détaillé {path} : {exc}"
+        )
+        return None
 
 def _fmt(value: Any) -> str:
     """Format an optional database value for display.
@@ -269,9 +292,15 @@ def render_patient_detail(patient_id: int) -> None:
     except (TypeError, ValueError):
         confidence = 0.0
 
-    is_pneumonia = str(resultat) == config.RESULT_PNEUMONIA
-    badge_class = "badge-red" if is_pneumonia else "badge-green"
-    badge_icon = "⚠️" if is_pneumonia else "✅"
+    # 4-way badge: legacy binary rows + the two detailed classes.
+    badge_spec = {
+        config.RESULT_PNEUMONIA: ("badge-red", "⚠️"),
+        config.RESULT_BACTERIA: ("badge-bacteria", "🦠"),
+        config.RESULT_VIRUS: ("badge-virus", "🧬"),
+    }
+    badge_class, badge_icon = badge_spec.get(
+        str(resultat), ("badge-green", "✅")
+    )
 
     # Rows of the record, rendered with the .detail-* classes from style.css.
     # html.escape() is required: names/notes are free text typed by the user.
@@ -416,6 +445,28 @@ if page == "🩺 Nouvelle Analyse":
     st.markdown('<div class="section-title">Informations du Patient</div>',
                 unsafe_allow_html=True)
 
+    # ── Analysis mode (Phase 15d) — outside the form on purpose ────
+    # Form widgets do not trigger reruns until the form is submitted,
+    # so the experimental warning below must react immediately when the
+    # user picks the detailed mode.
+    analysis_mode = st.radio(
+        "Mode d'analyse",
+        [
+            "🩺 Détection standard (Normal / Pneumonie)",
+            "🔬 Détection détaillée (Normal / Bactérienne / Virale) — expérimental",
+        ],
+        index=0,
+        horizontal=True,
+        key="analysis_mode",
+    )
+    if "détaillée" in analysis_mode:
+        st.caption(
+            "⚠️ Mode expérimental : les étiquettes Bactérienne / Virale "
+            "proviennent de la convention de nommage du dataset Kaggle, "
+            "pas d'un diagnostic radiologique confirmé. La classe Virale "
+            "est la moins fiable (rappel ≈ 0.72 sur le set de test)."
+        )
+
     with st.form("patient_form"):
 
         col1, col2, col3 = st.columns(3)
@@ -465,16 +516,40 @@ if page == "🩺 Nouvelle Analyse":
                         img = np.array(img) / 255.0
                         img = np.expand_dims(img, axis=0)
 
-                        pred = model.predict(img, verbose=0)[0][0]
+                        detailed_mode = "détaillée" in analysis_mode
 
-                        is_pneu = pred > config.THRESHOLD
-                        conf = pred * 100 if is_pneu else (1 - pred) * 100
-
-                        result = config.RESULT_PNEUMONIA if is_pneu else config.RESULT_NORMAL
-
-                        # Grad-CAM explainability overlay (degrades gracefully
-                        # to None on any error, so the app never breaks).
-                        gradcam_overlay = generate_gradcam(model, image)
+                        if detailed_mode:
+                            # 3-class model: argmax over 3 softmax
+                            # probabilities (no threshold — see Phase 15c).
+                            v3 = load_model_v3()
+                            if v3 is None:
+                                raise RuntimeError(
+                                    "Le modèle détaillé (v3) n'est pas "
+                                    "disponible : placez "
+                                    "chest_xray_model_v3.keras dans model/ "
+                                    "(voir README — entraînement Colab)."
+                                )
+                            probs = v3.predict(img, verbose=0)[0]
+                            class_idx = int(np.argmax(probs))
+                            label_en = V3_CLASSES[class_idx]
+                            result = {
+                                "BACTERIA": config.RESULT_BACTERIA,
+                                "NORMAL": config.RESULT_NORMAL,
+                                "VIRUS": config.RESULT_VIRUS,
+                            }[label_en]
+                            is_pneu = label_en in ("BACTERIA", "VIRUS")
+                            conf = float(probs[class_idx]) * 100
+                            gradcam_overlay = generate_gradcam(
+                                v3, image, class_index=class_idx
+                            )
+                        else:
+                            # Binary model with the tuned threshold (0.70).
+                            pred = model.predict(img, verbose=0)[0][0]
+                            is_pneu = pred > config.THRESHOLD
+                            conf = pred * 100 if is_pneu else (1 - pred) * 100
+                            result = (config.RESULT_PNEUMONIA if is_pneu
+                                      else config.RESULT_NORMAL)
+                            gradcam_overlay = generate_gradcam(model, image)
                     except Exception as exc:
                         st.error(f"Erreur lors de l'analyse : {exc}")
                         st.stop()
@@ -482,7 +557,13 @@ if page == "🩺 Nouvelle Analyse":
                 # ── Group result + Grad-CAM in a bordered container ──────
                 st.markdown('<div class="result-container">', unsafe_allow_html=True)
 
-                if is_pneu:
+                if detailed_mode and result == config.RESULT_BACTERIA:
+                    st.markdown(f"<div class='result-bacteria'>🦠 Bactérienne — {conf:.2f}%</div>",
+                                unsafe_allow_html=True)
+                elif detailed_mode and result == config.RESULT_VIRUS:
+                    st.markdown(f"<div class='result-virus'>🧬 Virale — {conf:.2f}%</div>",
+                                unsafe_allow_html=True)
+                elif is_pneu:
                     st.markdown(f"<div class='result-pneumonia'>⚠️ Pneumonie — {conf:.2f}%</div>",
                                 unsafe_allow_html=True)
                 else:
@@ -657,7 +738,14 @@ elif page == "📋 Historique Patients":
 
         # ── Styled table ─────────────────────────────────────────
         def color(val):
-            return "color:#c62828;font-weight:bold" if config.RESULT_PNEUMONIA in str(val) else "color:#2e7d32;font-weight:bold"
+            v = str(val)
+            if v == config.RESULT_PNEUMONIA:
+                return "color:#c62828;font-weight:bold"
+            if v == config.RESULT_BACTERIA:
+                return "color:#e65100;font-weight:bold"
+            if v == config.RESULT_VIRUS:
+                return "color:#6a1b9a;font-weight:bold"
+            return "color:#2e7d32;font-weight:bold"
 
         df_page = df_page.reset_index(drop=True)
 
@@ -829,7 +917,9 @@ else:
     st.markdown('<div class="section-title">Vue d\'ensemble</div>', unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns(4)
 
-    taux = (stats["pneumonie"] / stats["total"] * 100) if stats["total"] else 0
+    # Global pneumonia rate = binary legacy rows + both detailed classes.
+    pneu_total = stats["pneumonie"] + stats["bacterienne"] + stats["virale"]
+    taux = (pneu_total / stats["total"] * 100) if stats["total"] else 0
 
     c1.markdown(f'''<div class="metric-card metric-blue">
         <div class="metric-label">Total</div>
@@ -837,7 +927,7 @@ else:
     </div>''', unsafe_allow_html=True)
 
     c2.markdown(f'''<div class="metric-card metric-red">
-        <div class="metric-label">Pneumonie</div>
+        <div class="metric-label">Pneumonie (binaire)</div>
         <div class="metric-value">{stats["pneumonie"]}</div>
     </div>''', unsafe_allow_html=True)
 
@@ -847,8 +937,20 @@ else:
     </div>''', unsafe_allow_html=True)
 
     c4.markdown(f'''<div class="metric-card metric-purple">
-        <div class="metric-label">Taux Pneumonie</div>
+        <div class="metric-label">Taux Pneumonie global</div>
         <div class="metric-value">{taux:.1f}%</div>
+    </div>''', unsafe_allow_html=True)
+
+    # Detailed-mode cards (experimental labels).
+    d1, d2, _d3 = st.columns(3)
+    d1.markdown(f'''<div class="metric-card metric-amber">
+        <div class="metric-label">Bactérienne (exp.)</div>
+        <div class="metric-value">{stats["bacterienne"]}</div>
+    </div>''', unsafe_allow_html=True)
+
+    d2.markdown(f'''<div class="metric-card metric-violet">
+        <div class="metric-label">Virale (exp.)</div>
+        <div class="metric-value">{stats["virale"]}</div>
     </div>''', unsafe_allow_html=True)
 
     # ── Chart (uses column name, not positional index) ─────────

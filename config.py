@@ -103,8 +103,21 @@ THRESHOLD: float = 0.70
 # Centralizing them here prevents the drift that previously caused the stats
 # bug: app.py saved "Pneumonie" while database.py queried "Pneumonie détectée",
 # so the pneumonia counter was always 0.
+#
+# Two analysis modes coexist (Phase 15d) :
+# - binary mode (« Pneumonie » / « Normal ») — the original model ;
+# - detailed mode (« Bactérienne » / « Virale » / « Normal ») — the v3 model.
+# ``RESULT_PNEUMONIA`` is kept for the binary mode AND for legacy rows created
+# before the 3-class pipeline (they cannot be retroactively reclassified).
 RESULT_PNEUMONIA: str = "Pneumonie"
 RESULT_NORMAL: str = "Normal"
+RESULT_BACTERIA: str = "Bactérienne"
+RESULT_VIRUS: str = "Virale"
+
+# All pneumonia-type labels (used for red-ish banners, stats rates, PDF boxes).
+PNEUMONIA_TYPE_RESULTS: tuple[str, ...] = (
+    RESULT_PNEUMONIA, RESULT_BACTERIA, RESULT_VIRUS,
+)
 
 
 # ── Training parameters ─────────────────────────────────────────────────────
@@ -128,6 +141,11 @@ METRICS_PATH: Path = OUTPUTS_DIR / "metrics.md"
 CONFUSION_MATRIX_PATH: Path = OUTPUTS_DIR / "confusion_matrix.png"
 THRESHOLD_CURVE_PATH: Path = OUTPUTS_DIR / "threshold_curve.png"
 THRESHOLD_ANALYSIS_PATH: Path = OUTPUTS_DIR / "threshold_analysis.md"
+
+# 3-class pipeline (NORMAL / BACTERIA / VIRUS) — Phase 15.
+MODEL_V3_PATH: Path = BASE_DIR / "model" / "chest_xray_model_v3.keras"
+METRICS_V3_PATH: Path = OUTPUTS_DIR / "metrics_v3.md"
+CONFUSION_MATRIX_V3_PATH: Path = OUTPUTS_DIR / "confusion_matrix_v3.png"
 
 
 

@@ -411,15 +411,16 @@ def _exact_count(request: Any, action: str) -> int:
 
 
 def get_stats() -> dict[str, int]:
-    """Compte les patients par résultat.
+    """Compte les patients par résultat (modes binaire + détaillé).
 
     Returns
     -------
     dict
-        ``{"total": int, "pneumonie": int, "normal": int}`` — mêmes clés que
-        l'ancienne version SQLite. Les libellés comparés viennent de
-        ``config.RESULT_PNEUMONIA`` / ``config.RESULT_NORMAL`` (source unique
-        des libellés, cf. correction du bug de statistiques).
+        ``{"total", "pneumonie", "normal", "bacterienne", "virale"}``.
+        ``pneumonie`` compte uniquement les lignes « Pneumonie » (mode
+        binaire et lignes historiques) ; le taux de pneumonie global est
+        ``(pneumonie + bacterienne + virale) / total``. Les libellés
+        comparés viennent de ``config`` (source unique des libellés).
     """
     table = _get_client().table(config.SUPABASE_TABLE)
 
@@ -439,7 +440,25 @@ def get_stats() -> dict[str, int]:
         ),
         "le comptage des cas normaux",
     )
-    return {"total": total, "pneumonie": pneumonie, "normal": normal}
+    bacterienne = _exact_count(
+        table.select("id", count=CountMethod.exact).eq(
+            "resultat", config.RESULT_BACTERIA
+        ),
+        "le comptage des cas bactériens",
+    )
+    virale = _exact_count(
+        table.select("id", count=CountMethod.exact).eq(
+            "resultat", config.RESULT_VIRUS
+        ),
+        "le comptage des cas viraux",
+    )
+    return {
+        "total": total,
+        "pneumonie": pneumonie,
+        "normal": normal,
+        "bacterienne": bacterienne,
+        "virale": virale,
+    }
 
 
 def delete_patient(patient_id: int) -> bool:

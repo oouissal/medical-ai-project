@@ -55,9 +55,14 @@ medical-ai-project/
 ├── migrate_to_supabase.py    # Migration ponctuelle SQLite -> Supabase (manuelle)
 ├── pdf_generator.py          # Génération du rapport PDF (ReportLab)
 ├── preprocess.py             # Générateurs de données (ImageDataGenerator)
-├── train.py                  # Pipeline d'entraînement (DenseNet121 + transfer learning)
-├── evaluate.py               # Pipeline d'évaluation (métriques + matrice de confusion)
-├── gradcam.py                # Explicabilité Grad-CAM (carte de chaleur)
+├── train.py                  # Pipeline binaire (DenseNet121 + transfer learning)
+├── train_v3.py               # Pipeline 3 classes (NORMAL/BACTERIA/VIRUS), autonome pour Colab
+├── train_v3_colab.ipynb      # Notebook Colab : entraînement GPU du modèle 3 classes
+├── relabel_dataset.py        # Relabellisation 3 classes depuis les noms de fichiers
+├── evaluate.py               # Évaluation binaire (métriques + matrice de confusion)
+├── evaluate_v3.py            # Évaluation 3 classes (top-1, per-classe, macro/weighted)
+├── threshold_analysis.py     # Balayage des seuils du modèle binaire
+├── gradcam.py                # Explicabilité Grad-CAM (carte de chaleur, binaire + 3 classes)
 ├── clean_dataset.py          # Utilitaire de nettoyage du dataset
 ├── test_model.py             # Test de chargement du modèle
 ├── style.css                 # Thème CSS de l'interface Streamlit
@@ -66,12 +71,13 @@ medical-ai-project/
 ├── .gitignore
 ├── patients.db               # Ancienne base SQLite locale (gitignored — sauvegarde)
 ├── model/                    # Modèles entraînés (gitignored)
-│   └── chest_xray_model.keras
+│   ├── chest_xray_model.keras      # binaire (NORMAL/PNEUMONIA)
+│   └── chest_xray_model_v3.keras   # 3 classes (entraîné sur Colab)
 ├── dataset/                  # Dataset (gitignored — à télécharger via README)
 │   └── chest_xray/{train,val,test}/{NORMAL,PNEUMONIA}
 └── outputs/                  # Résultats d'évaluation (gitignored — générés)
-    ├── metrics.md
-    └── confusion_matrix.png
+    ├── metrics.md / metrics_v3.md
+    └── confusion_matrix.png / confusion_matrix_v3.png
 ```
 
 ### Rôle des fichiers Python
@@ -200,7 +206,7 @@ create table if not exists public.patients (
     telephone   text,
     medecin     text,
     date_examen text             not null,   -- "jj/mm/aaaa" (compatible app actuelle)
-    resultat    text             not null check (resultat in ('Pneumonie', 'Normal')),
+    resultat    text             not null check (resultat in ('Pneumonie', 'Normal', 'Bactérienne', 'Virale')),
     confiance   double precision not null check (confiance >= 0 and confiance <= 100),
     notes       text,
     created_at  timestamptz      not null default now(),
@@ -224,7 +230,17 @@ grant usage, select on sequence public.patients_id_seq to service_role;
 
 > 🔒 **Row Level Security (RLS)** : la table est créée **RLS activée et sans aucune policy**, ce qui la verrouille totalement pour les clés `anon` / `authenticated`. L'application se connecte côté serveur avec la clé **`service_role`** (qui contourne RLS). Ne créez **jamais** de policy `using (true)` : cela exposerait toutes les données de santé à quiconque possède la clé publique.
 
-> 🔎 La contrainte `check` sur `resultat` doit rester alignée sur `config.RESULT_PNEUMONIA` / `config.RESULT_NORMAL`.
+> 🔎 La contrainte `check` sur `resultat` doit rester alignée sur `config.RESULT_*`. Les quatre libellés autorisés : `Pneumonie` (mode binaire + lignes historiques), `Normal`, `Bactérienne`, `Virale` (mode détaillé expérimental).
+
+**⚠️ Déploiement existant (Phase 15d) :** si la table a été créée avant le mode 3 classes, élargissez la contrainte avec :
+
+```sql
+alter table public.patients drop constraint if exists patients_resultat_check;
+alter table public.patients add constraint patients_resultat_check
+    check (resultat in ('Pneumonie', 'Normal', 'Bactérienne', 'Virale'));
+```
+
+Les lignes historiques (`'Pneumonie'` / `'Normal'`) restent valides telles quelles : elles ne sont **pas** reclassifiées rétroactivement (elles s'affichent comme « Pneumonie » dans l'historique).
 
 ### 2. Renseigner les identifiants
 
@@ -288,7 +304,16 @@ streamlit run app.py
 ```
 L'application s'ouvre dans le navigateur (http://localhost:8501).
 
-### Entraîner le modèle
+Deux modes d'analyse coexistent sur la page « Nouvelle Analyse » :
+
+| Mode | Modèle | Décision | Fiabilité |
+|---|---|---|---|
+| 🩺 **Détection standard** (Normal / Pneumonie) | binaire, seuil réglé à 0.70 | `prob > 0.70` | sensibilité 95.6 % / spécificité 79.9 % |
+| 🔬 **Détection détaillée** (Normal / Bactérienne / Virale) — **expérimental** | v3, 3 classes | argmax de 3 probabilités softmax | top-1 80.5 % ; la classe **Virale est la moins fiable** (rappel ≈ 0.72) |
+
+> ⚠️ Les étiquettes Bactérienne/Virale proviennent de la **convention de nommage du dataset Kaggle**, pas d'un diagnostic radiologique. Le mode détaillé l'affiche dans l'interface et sur le rapport PDF. Si `model/chest_xray_model_v3.keras` est absent, le mode détaillé affiche une erreur claire (entraînez-le d'abord sur Colab, voir ci-dessous).
+
+### Entraîner le modèle binaire
 
 ```bash
 # Entraînement complet (15 epochs par défaut — peut être long sur CPU)
@@ -312,6 +337,30 @@ python evaluate.py
 python evaluate.py --model model/chest_xray_model_v2.keras
 ```
 Résultats écrits dans `outputs/metrics.md` et `outputs/confusion_matrix.png`.
+
+### Entraîner le modèle 3 classes (Colab — GPU recommandé)
+
+Le modèle détaillé a été entraîné sur Google Colab (pas de GPU local). Pour le ré-entraîner :
+
+1. Ouvrez **`train_v3_colab.ipynb`** (dépôt du projet) dans [Colab](https://colab.research.google.com) et activez un runtime **GPU T4**.
+2. Exécutez les cellules dans l'ordre : vérification GPU → `pip install tensorflow==2.21.0` → dataset via l'API Kaggle (ou upload manuel du zip) → upload de `train_v3.py` → `%run train_v3.py --dataset /content/chest_xray/chest_xray --epochs 15 --output /content/chest_xray_model_v3.keras`.
+3. Téléchargez le `.keras` produit et placez-le dans `model/chest_xray_model_v3.keras`.
+
+Le notebook ne contient **pas** de copie du code d'entraînement : il exécute `train_v3.py`, l'unique implémentation.
+
+### Évaluer le modèle 3 classes
+
+```bash
+python evaluate_v3.py
+# ou : python evaluate_v3.py --model model/chest_xray_model_v3.keras
+```
+Résultats écrits dans `outputs/metrics_v3.md` et `outputs/confusion_matrix_v3.png`. La décision est un **argmax** sur 3 probabilités : il n'y a **plus de seuil unique** (le réglage à 0.70 de la Phase 12 concerne uniquement le modèle binaire).
+
+### Analyser la répartition du dataset
+
+```bash
+python relabel_dataset.py   # distribution 3 classes (train/test/val), aucun fichier modifié
+```
 
 ---
 
@@ -370,9 +419,55 @@ Résultats écrits dans `outputs/metrics.md` et `outputs/confusion_matrix.png`.
 ### Limites
 - Déséquilibre de classes (~3:1) : la classe minoritaire (NORMAL) est moins bien détectée.
 - Le set de validation est très petit (16 images) — non fiable pour le réglage d'hyperparamètres.
-- Pas de distinction bactérienne vs virale (le dataset contient cette info dans les noms de fichiers).
 - Risque de fuite de données par patient (plusieurs images par patient dans train/test).
 - Le réglage du seuil (0.70) a été fait **sur le set de test** — faute d'un vrai set de validation exploitable, le chiffre peut être légèrement optimiste.
+
+---
+
+## 🔬 Modèle détaillé (v3 — 3 classes, expérimental)
+
+### Architecture & entraînement
+
+- **Backbone :** identique (DenseNet121 gelé, ImageNet).
+- **Tête :** GlobalAveragePooling2D → Dense(128, ReLU) → Dropout(0.3) → **Dense(3, softmax)**.
+- **Loss :** `sparse_categorical_crossentropy` avec étiquettes entières (BACTERIA=0, NORMAL=1, VIRUS=2 — ordre alphabétique, via `flow_from_dataframe(class_mode="sparse")`).
+- **Décision :** **argmax** des 3 probabilités — il n'y a **plus de seuil unique** (le seuil 0.70 ne s'applique qu'au modèle binaire).
+- **Déséquilibre :** `class_weight` équilibré `N/(C·count)` → `{BACTERIA: 0.69, NORMAL: 1.30, VIRUS: 1.29}`.
+- **Entraînement :** Google Colab (GPU T4) via `train_v3_colab.ipynb` → `train_v3.py` (15 epochs, EarlyStopping patience=3, ModelCheckpoint). Le script binaire `train.py` reste intact.
+
+### Classes
+
+| Indice | Classe | Origine de l'étiquette |
+|---|---|---|
+| 0 | BACTERIA | sous-chaîne `bacteria` du nom de fichier |
+| 1 | NORMAL | dossier `NORMAL/` |
+| 2 | VIRUS | sous-chaîne `virus` du nom de fichier |
+
+> ⚠️ **Limitation à ne pas masquer :** les étiquettes BACTERIA/VIRUS proviennent de la **convention de nommage du dataset Kaggle**, pas d'un diagnostic radiologique confirmé. Le split de validation ne contient d'ailleurs **aucune image VIRUS**.
+
+### Performance (set de test, 624 images — `outputs/metrics_v3.md`)
+
+| Classe | Précision | Rappel | F1 | Support |
+|---|---|---|---|---|
+| BACTERIA | 0.8204 | 0.8306 | 0.8255 | 242 |
+| NORMAL | 0.8228 | 0.8333 | 0.8280 | 234 |
+| VIRUS | 0.7465 | 0.7162 | 0.7310 | 148 |
+| **macro avg** | 0.7966 | 0.7934 | **0.7948** | 624 |
+| **weighted avg** | 0.8038 | 0.8045 | 0.8040 | 624 |
+
+**Top-1 accuracy : 80.45 %**
+
+```
+             BACTERIA  NORMAL  VIRUS
+  BACTERIA      201      31      10
+  NORMAL         13     195      26
+  VIRUS          31      11     106
+```
+
+### Interprétation honnête
+
+- BACTERIA et NORMAL sont bien séparés (F1 ≈ 0.83).
+- **VIRUS est la classe faible** (rappel 0.72) : 31 cas viraux prédits BACTERIA, 11 prédits NORMAL. Cohérent avec des étiquettes issues du nom de fichier (bruit de labellisation) et la subtilité des motifs viraux. Le mode détaillé de l'application est donc marqué **expérimental**.
 
 ---
 
