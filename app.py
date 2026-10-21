@@ -1,5 +1,9 @@
 import html
 import io
+import math
+import re
+import sys
+import time
 import streamlit as st
 import numpy as np
 from PIL import Image
@@ -68,11 +72,14 @@ _css = _load_css(_css_path)
 if _css:
     st.markdown(f"<style>{_css}</style>", unsafe_allow_html=True)
 
-# ── LOGIN GATE (Phase 16) ─────────────────────────────────────────────
+# ── LOGIN GATE (Phase 16 & Phase 17 hardening) ────────────────────────
 # Clinical UI is private: without an authenticated session ONLY the login
 # form renders — no sidebar, no pages, no model loading, no DB calls.
 # The session lives in st.session_state: it survives Streamlit reruns
 # but NOT a full browser reload (documented limitation, see README).
+_LOGIN_MAX_ATTEMPTS = 5
+_LOGIN_LOCKOUT_SECONDS = 60.0
+
 if not st.session_state.get("authenticated"):
     # After a successful sign-in, the password widget state is cleared on
     # the next run (see the _clear_login_password flag below): Streamlit
@@ -102,31 +109,65 @@ if not st.session_state.get("authenticated"):
             )
             login_submitted = st.form_submit_button("Se connecter")
 
-        if login_submitted:
+        now_mono = time.monotonic()
+        locked_until = float(st.session_state.get("login_locked_until", 0.0))
+        if locked_until > 0.0 and now_mono >= locked_until:
+            # Lockout expired: reset counters so the user gets a fresh budget.
+            st.session_state["login_locked_until"] = 0.0
+            st.session_state["login_failed_attempts"] = 0
+            locked_until = 0.0
+
+        if locked_until > now_mono:
+            remaining_sec = max(1, int(math.ceil(locked_until - now_mono)))
+            st.error(
+                f"Trop de tentatives infructueuses. Connexion temporairement "
+                f"verrouillée : réessayez dans {remaining_sec} s."
+            )
+        elif login_submitted:
             if not login_email or not login_password:
                 st.error("Email et mot de passe requis.")
             else:
-                auth_failure: str | None = None
+                auth_error_occurred = False
                 with st.spinner("Connexion au compte..."):
                     try:
                         session_info = auth.sign_in(login_email, login_password)
                     except auth.AuthError as exc:
-                        # Configuration/manque réseau : message distinct des
-                        # mauvais identifiants.
-                        auth_failure = str(exc)
+                        print(
+                            f"[app] Échec d'authentification (service/config) : "
+                            f"{type(exc).__name__}: {exc}",
+                            file=sys.stderr,
+                        )
+                        auth_error_occurred = True
                         session_info = None
-                if auth_failure is not None:
-                    st.error(auth_failure)
+                if auth_error_occurred:
+                    st.error(
+                        "Service d'authentification temporairement indisponible. "
+                        "Veuillez réessayer dans quelques instants."
+                    )
                 elif session_info is not None:
                     # Only the resulting session is kept — never the password.
                     st.session_state["authenticated"] = True
                     st.session_state["user_email"] = session_info["user_email"]
                     st.session_state["auth_token"] = session_info["access_token"]
+                    st.session_state["login_failed_attempts"] = 0
+                    st.session_state["login_locked_until"] = 0.0
                     # Erase the password widget's value on the next run.
                     st.session_state["_clear_login_password"] = True
                     st.rerun()
                 else:
-                    st.error("Email ou mot de passe incorrect.")
+                    failures = int(st.session_state.get("login_failed_attempts", 0)) + 1
+                    st.session_state["login_failed_attempts"] = failures
+                    if failures >= _LOGIN_MAX_ATTEMPTS:
+                        st.session_state["login_locked_until"] = (
+                            time.monotonic() + _LOGIN_LOCKOUT_SECONDS
+                        )
+                        st.error(
+                            f"Trop de tentatives infructueuses. Connexion "
+                            f"temporairement verrouillée : réessayez dans "
+                            f"{int(_LOGIN_LOCKOUT_SECONDS)} s."
+                        )
+                    else:
+                        st.error("Email ou mot de passe incorrect.")
 
     st.markdown("</div>", unsafe_allow_html=True)  # end login-screen
     st.stop()
@@ -138,7 +179,15 @@ if not st.session_state.get("authenticated"):
 try:
     init_db()
 except DatabaseError as exc:
-    st.error(f"Base de données Supabase indisponible : {exc}")
+    print(
+        f"[app] Base de données Supabase indisponible : "
+        f"{type(exc).__name__}: {exc}",
+        file=sys.stderr,
+    )
+    st.error(
+        "La base de données est actuellement indisponible. "
+        "Veuillez vérifier la connexion ou contacter l'administrateur."
+    )
     st.stop()
 
 @st.cache_resource
@@ -154,15 +203,23 @@ def load_model() -> tf.keras.Model:
         version mismatch).
     """
     if not config.MODEL_PATH.exists():
+        print(
+            f"[app] Modèle principal introuvable : {config.MODEL_PATH}",
+            file=sys.stderr,
+        )
         raise FileNotFoundError(
-            f"Modèle introuvable : {config.MODEL_PATH}\n"
-            f"Téléchargez ou entraînez le modèle avant de lancer l'application."
+            "Le fichier du modèle principal est introuvable."
         )
     try:
         return tf.keras.models.load_model(str(config.MODEL_PATH))
     except Exception as exc:  # pragma: no cover - surfaced to the UI
+        print(
+            f"[app] Impossible de charger le modèle principal "
+            f"'{config.MODEL_PATH}' : {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         raise RuntimeError(
-            f"Impossible de charger le modèle depuis {config.MODEL_PATH} : {exc}"
+            "Impossible de charger le modèle principal."
         ) from exc
 
 
@@ -181,8 +238,13 @@ def load_model_v3() -> tf.keras.Model | None:
     try:
         return tf.keras.models.load_model(str(path))
     except Exception as exc:  # pragma: no cover - surfaced to the UI
+        print(
+            f"[app] Impossible de charger le modèle détaillé '{path}' : "
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         st.error(
-            f"Impossible de charger le modèle détaillé {path} : {exc}"
+            "Le modèle d'analyse détaillée n'a pas pu être chargé."
         )
         return None
 
@@ -223,6 +285,27 @@ def _edit_value(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _safe_filename_part(value: Any, fallback: str = "patient") -> str:
+    """Sanitize a free-text value for safe use inside a downloadable filename.
+
+    Strips path separators, traversal sequences, and special characters,
+    retaining only letters (including French accented letters), digits,
+    hyphens, and underscores.
+    """
+    raw = "" if value is None else str(value).strip()
+    cleaned = re.sub(r"[^A-Za-z0-9À-ÖØ-öø-ÿ_-]+", "_", raw).strip("_-")
+    cleaned = cleaned[:40]
+    return cleaned if cleaned else fallback
+
+
+def _pdf_report_filename(prenom: Any, nom: Any, suffix: Any) -> str:
+    """Build a sanitized PDF report filename ``rapport_<prenom>_<nom>_<suffix>.pdf``."""
+    safe_prenom = _safe_filename_part(prenom, "prenom")
+    safe_nom = _safe_filename_part(nom, "nom")
+    safe_suffix = _safe_filename_part(suffix, "rapport")
+    return f"rapport_{safe_prenom}_{safe_nom}_{safe_suffix}.pdf"
+
+
 # Session key used to carry a confirmation message across the ``st.rerun()``
 # that follows an edit. A plain ``st.success()`` would be wiped by the rerun
 # before the user could read it, so the message is stashed in the session state
@@ -256,10 +339,14 @@ def _fetch_patients() -> list[tuple[Any, ...]] | None:
         try:
             return get_all_patients()
         except DatabaseError as exc:
+            print(
+                f"[app] Échec du chargement des patients : "
+                f"{type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
             st.error(
-                "Impossible de charger les données patients : "
-                f"{exc}. Vérifiez la connexion Internet et la configuration "
-                "Supabase (.env)."
+                "Impossible de charger la liste des patients pour le moment. "
+                "Veuillez réessayer dans quelques instants."
             )
             return None
 
@@ -338,7 +425,15 @@ def render_patient_detail(patient_id: int) -> None:
     try:
         patient = get_patient_by_id(int(patient_id))
     except DatabaseError as exc:
-        st.error(f"Impossible de charger la fiche patient #{patient_id} : {exc}")
+        print(
+            f"[app] Impossible de charger la fiche patient #{patient_id} : "
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        st.error(
+            f"Impossible de charger la fiche du patient #{int(patient_id)} "
+            "pour le moment."
+        )
         return
 
     if patient is None:
@@ -408,13 +503,15 @@ def render_patient_detail(patient_id: int) -> None:
         text=f"Confiance du modèle : {confidence:.2f}%",
     )
 
+    image_pil = None
     if image_path:
         # The X-ray lives in the private Supabase Storage bucket.
-        image_data = get_patient_image(str(image_path))
+        image_data = get_patient_image(str(image_path), patient_id=int(pid))
         if image_data is not None:
+            image_pil = Image.open(io.BytesIO(image_data))
             st.markdown('<div class="section-title">Radiographie</div>',
                         unsafe_allow_html=True)
-            st.image(Image.open(io.BytesIO(image_data)), width="stretch",
+            st.image(image_pil, width="stretch",
                      caption="Radiographie téléversée lors de l'analyse")
         else:
             st.info(
@@ -426,6 +523,39 @@ def render_patient_detail(patient_id: int) -> None:
             "La radiographie n'est pas stockée en base de données : elle n'est "
             "conservée que dans le rapport PDF généré au moment de l'analyse."
         )
+
+    # ── PDF report download from the patient fiche ───────────────────────
+    fiche_patient_info = {
+        "nom": _edit_value(nom),
+        "prenom": _edit_value(prenom),
+        "age": _edit_value(age),
+        "sexe": _edit_value(sexe),
+        "telephone": _edit_value(telephone),
+        "medecin": _edit_value(medecin),
+        "date_examen": _fmt(date_examen),
+        "notes": _edit_value(notes),
+    }
+    try:
+        fiche_pdf_bytes = generate_pdf_report(
+            patient_info=fiche_patient_info,
+            resultat=str(resultat),
+            confiance=confidence,
+            image_pil=image_pil,
+        )
+        st.download_button(
+            label="📄 Télécharger le rapport PDF",
+            data=fiche_pdf_bytes,
+            file_name=_pdf_report_filename(prenom, nom, int(pid)),
+            mime="application/pdf",
+            key=f"download_pdf_fiche_{int(pid)}",
+        )
+    except Exception as exc:
+        print(
+            f"[app] Impossible de générer le rapport PDF de la fiche #{int(pid)} : "
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        st.warning("Le rapport PDF n'a pas pu être généré pour cette fiche.")
 
     # ── Edition of the administrative fields ─────────────────────────────
     # Only telephone / medecin / notes are editable. The model's verdict
@@ -460,8 +590,14 @@ def render_patient_detail(patient_id: int) -> None:
                     notes=new_notes.strip(),
                 )
             except (DatabaseError, ValueError) as exc:
+                print(
+                    f"[app] Impossible de mettre à jour le patient #{int(pid)} : "
+                    f"{type(exc).__name__}: {exc}",
+                    file=sys.stderr,
+                )
                 st.error(
-                    f"Impossible de mettre à jour le patient #{int(pid)} : {exc}"
+                    f"Impossible d'enregistrer les modifications du patient "
+                    f"#{int(pid)} pour le moment."
                 )
             else:
                 if updated:
@@ -478,7 +614,19 @@ def render_patient_detail(patient_id: int) -> None:
                     )
 
 
-model = load_model()
+try:
+    model = load_model()
+except Exception as exc:
+    print(
+        f"[app] Échec au démarrage lors du chargement du modèle principal : "
+        f"{type(exc).__name__}: {exc}",
+        file=sys.stderr,
+    )
+    st.error(
+        "Le modèle d'analyse principal est indisponible. "
+        "Veuillez contacter l'administrateur."
+    )
+    st.stop()
 
 # ── SIDEBAR ────────────────────────────────────────────────────────────
 st.sidebar.markdown("""
@@ -628,7 +776,16 @@ if page == "🩺 Nouvelle Analyse":
                                       else config.RESULT_NORMAL)
                             gradcam_overlay = generate_gradcam(model, image)
                     except Exception as exc:
-                        st.error(f"Erreur lors de l'analyse : {exc}")
+                        print(
+                            f"[app] Erreur lors de l'analyse IA : "
+                            f"{type(exc).__name__}: {exc}",
+                            file=sys.stderr,
+                        )
+                        st.error(
+                            "Une erreur est survenue lors de l'analyse de la "
+                            "radiographie. Veuillez vérifier que le modèle "
+                            "sélectionné est bien disponible."
+                        )
                         st.stop()
 
                 # ── Result + Grad-CAM in tabs (Phase 18, option A) ──────
@@ -681,10 +838,14 @@ if page == "🩺 Nouvelle Analyse":
                 )
             except DatabaseError as exc:
                 patient_id = None
+                print(
+                    f"[app] Impossible d'enregistrer le patient : "
+                    f"{type(exc).__name__}: {exc}",
+                    file=sys.stderr,
+                )
                 st.error(
-                    "L'analyse a réussi, mais le patient n'a pas pu être "
-                    f"enregistré : {exc}. Vérifiez la connexion Internet et "
-                    "la configuration Supabase (.env)."
+                    "L'analyse a réussi, mais le dossier patient n'a pas pu "
+                    "être enregistré dans la base de données."
                 )
                 st.toast("Enregistrement impossible", icon="⚠️")
 
@@ -736,11 +897,18 @@ if page == "🩺 Nouvelle Analyse":
                         st.download_button(
                             label="📄 Télécharger le rapport PDF",
                             data=pdf_bytes,
-                            file_name=f"rapport_{prenom}_{nom}_{patient_id}.pdf".replace(" ", "_"),
+                            file_name=_pdf_report_filename(prenom, nom, int(patient_id)),
                             mime="application/pdf",
                         )
                 except Exception as exc:
-                    st.warning(f"Impossible de générer le rapport PDF : {exc}")
+                    print(
+                        f"[app] Impossible de générer le rapport PDF : "
+                        f"{type(exc).__name__}: {exc}",
+                        file=sys.stderr,
+                    )
+                    st.warning(
+                        "Le rapport PDF n'a pas pu être généré pour cette analyse."
+                    )
             else:
                 st.info(
                     "Le rapport PDF n'est pas disponible tant que le patient "
@@ -919,7 +1087,15 @@ elif page == "📋 Historique Patients":
                     try:
                         patient = get_patient_by_id(int(preview_id))
                     except DatabaseError as exc:
-                        st.error(f"Impossible de lire le patient #{preview_id} : {exc}")
+                        print(
+                            f"[app] Impossible de lire le patient #{preview_id} "
+                            f"(aperçu suppression) : {type(exc).__name__}: {exc}",
+                            file=sys.stderr,
+                        )
+                        st.error(
+                            f"Impossible de vérifier le dossier du patient "
+                            f"#{int(preview_id)} pour le moment."
+                        )
                         patient = None
 
                     if patient is None:
@@ -959,7 +1135,16 @@ elif page == "📋 Historique Patients":
                             try:
                                 removed = delete_patient(int(preview_id))
                             except DatabaseError as exc:
-                                st.error(f"Erreur lors de la suppression : {exc}")
+                                print(
+                                    f"[app] Erreur lors de la suppression du "
+                                    f"patient #{preview_id} : "
+                                    f"{type(exc).__name__}: {exc}",
+                                    file=sys.stderr,
+                                )
+                                st.error(
+                                    "La suppression du dossier patient a échoué. "
+                                    "Veuillez réessayer dans quelques instants."
+                                )
                             else:
                                 if not removed:
                                     st.warning(
@@ -992,10 +1177,14 @@ else:
         try:
             stats = get_stats()
         except DatabaseError as exc:
+            print(
+                f"[app] Impossible de charger les statistiques : "
+                f"{type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
             st.error(
-                "Impossible de charger les statistiques : "
-                f"{exc}. Vérifiez la connexion Internet et la configuration "
-                "Supabase (.env)."
+                "Impossible de charger les statistiques pour le moment. "
+                "Veuillez réessayer dans quelques instants."
             )
             st.stop()
 

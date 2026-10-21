@@ -8,6 +8,7 @@ from reportlab.platypus import (
 )
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from datetime import datetime
+import html
 import io
 
 import config
@@ -96,13 +97,45 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     # ── Informations patient ─────────────────────────────────────────────────
     story.append(Paragraph("👤 Informations du Patient", section_style))
 
+    def _esc(val: object, default: str = "—") -> str:
+        text = "" if val is None else str(val).strip()
+        return html.escape(text if text else default)
+
+    full_name_raw = (
+        f"{str(patient_info.get('prenom', '')).strip().title()} "
+        f"{str(patient_info.get('nom', '')).strip().upper()}"
+    ).strip()
+    age_val = patient_info.get("age", "—")
+    age_raw = f"{age_val} ans" if str(age_val).strip() else "—"
+
+    cell_label_style = ParagraphStyle(
+        "cell_label", parent=styles["Normal"],
+        fontSize=9, textColor=colors.black, fontName="Helvetica-Bold", leading=12
+    )
+    cell_val_style = ParagraphStyle(
+        "cell_val", parent=styles["Normal"],
+        fontSize=9, textColor=colors.black, fontName="Helvetica", leading=12
+    )
+
     patient_data = [
-        ["Nom complet",   f"{patient_info.get('prenom','').title()} {patient_info.get('nom','').upper()}",
-         "Date d'examen", patient_info.get("date_examen", "—")],
-        ["Âge",           f"{patient_info.get('age','—')} ans",
-         "Sexe",          patient_info.get("sexe", "—")],
-        ["Téléphone",     patient_info.get("telephone", "—"),
-         "Médecin",       patient_info.get("medecin", "—")],
+        [
+            Paragraph("Nom complet", cell_label_style),
+            Paragraph(_esc(full_name_raw), cell_val_style),
+            Paragraph("Date d'examen", cell_label_style),
+            Paragraph(_esc(patient_info.get("date_examen", "—")), cell_val_style),
+        ],
+        [
+            Paragraph("Âge", cell_label_style),
+            Paragraph(_esc(age_raw), cell_val_style),
+            Paragraph("Sexe", cell_label_style),
+            Paragraph(_esc(patient_info.get("sexe", "—")), cell_val_style),
+        ],
+        [
+            Paragraph("Téléphone", cell_label_style),
+            Paragraph(_esc(patient_info.get("telephone", "—")), cell_val_style),
+            Paragraph("Médecin", cell_label_style),
+            Paragraph(_esc(patient_info.get("medecin", "—")), cell_val_style),
+        ],
     ]
     pt = Table(patient_data, colWidths=[3.5*cm, 5*cm, 3.5*cm, 5*cm])
     pt.setStyle(TableStyle([
@@ -133,7 +166,7 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
     res_color = ROUGE       if is_pneumonia else VERT
     # « Pneumonie », « Bactérienne » et « Virale » sont toutes féminines :
     # l'accord est donc correct pour les trois libellés.
-    icone = (f"⚠️ {resultat.upper()} DÉTECTÉE"
+    icone = (f"⚠️ {html.escape(resultat.upper())} DÉTECTÉE"
              if is_pneumonia
              else "✅ NORMAL — Aucune pneumonie détectée")
 
@@ -209,10 +242,16 @@ def generate_pdf_report(patient_info: dict, resultat: str, confiance: float, ima
         story.append(Spacer(1, 0.5*cm))
 
     # ── Notes médecin ────────────────────────────────────────────────────────
-    notes = patient_info.get("notes", "").strip()
+    notes = str(patient_info.get("notes", "") or "").strip()
     if notes:
         story.append(Paragraph("📝 Notes du Médecin", section_style))
-        notes_data = [[Paragraph(notes, body_style)]]
+        safe_notes = (
+            html.escape(notes)
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\n", "<br/>")
+        )
+        notes_data = [[Paragraph(safe_notes, body_style)]]
         notes_table = Table(notes_data, colWidths=[17*cm])
         notes_table.setStyle(TableStyle([
             ("BACKGROUND", (0,0), (-1,-1), GRIS_CLAIR),

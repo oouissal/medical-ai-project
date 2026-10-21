@@ -29,6 +29,7 @@ contournent la RLS (service_role) peuvent y lire ou écrire.
 
 from __future__ import annotations
 
+import re
 import sys
 import uuid
 from typing import Any
@@ -219,29 +220,61 @@ def _store_xray(patient_id: int, image_bytes: bytes) -> str | None:
     return path
 
 
-def get_patient_image(image_path: str) -> bytes | None:
+_XRAY_KEY_RE = re.compile(r"^[1-9]\d*/[0-9a-f]{32}\.png$")
+
+
+def _is_valid_xray_key(key: str, patient_id: int | None = None) -> bool:
+    """Vérifie qu'un chemin Storage respecte strictement ``{patient_id}/{uuid32}.png``.
+
+    Rejette tout chemin contenant ``..``, commençant par ``/``, ou ne
+    correspondant pas au motif attendu (et, si ``patient_id`` est fourni,
+    au préfixe ``{int(patient_id)}/``).
+    """
+    if not key or ".." in key or key.startswith("/"):
+        return False
+    if patient_id is not None:
+        pattern = re.compile(rf"^{int(patient_id)}/[0-9a-f]{{32}}\.png$")
+        return bool(pattern.match(key))
+    return bool(_XRAY_KEY_RE.match(key))
+
+
+def get_patient_image(
+    image_path: str,
+    patient_id: int | None = None,
+) -> bytes | None:
     """Télécharge la radiographie du bucket Storage privé.
 
     Parameters
     ----------
     image_path:
         Chemin renvoyé par :func:`save_patient` (``{id}/{uuid}.png``).
+    patient_id:
+        Identifiant du patient attendu (optionnel). Si fourni, le chemin doit
+        appartenir au dossier ``{patient_id}/``.
 
     Returns
     -------
     bytes or None
         Les octets PNG de la radiographie, ou ``None`` si le chemin est
-        vide ou si le téléchargement échoue (avertissement sur ``stderr``).
+        vide, invalide ou si le téléchargement échoue (avertissement sur
+        ``stderr``).
     """
     if not image_path:
         return None
+    key = str(image_path).strip()
+    if not _is_valid_xray_key(key, patient_id=patient_id):
+        print(
+            f"[database] Chemin Storage refusé (format invalide) : {key!r}",
+            file=sys.stderr,
+        )
+        return None
     try:
-        data = _storage_bucket().download(str(image_path))
+        data = _storage_bucket().download(key)
         return bytes(data)
     except Exception as exc:
         print(
             f"[database] Impossible de télécharger la radiographie "
-            f"« {image_path} » : {type(exc).__name__}: {exc}",
+            f"« {key} » : {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
         return None
